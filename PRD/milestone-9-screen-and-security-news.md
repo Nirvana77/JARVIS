@@ -206,26 +206,39 @@ also drives the Nest Mini "Living Room speaker"
 (`media_player.living_room_speaker_2`, through Music Assistant).
 
 **The network comes first.** On 2026-12-13 `kevin-ai` (192.168.0.10) **could
-not reach** `192.168.1.169:8123` (timeout). The house WiFi (192.168.1.x,
-behind the Archer AX1500) can reach the cluster LAN (the laptop reaches
-192.168.0.100), but not the other way round. So:
+not reach** `192.168.1.169:8123` (timeout). The two LANs are joined by
+**Twingate**, not by routing: the rp4 is the Twingate connector for 192.168.1.x
+and runs a headless client (service account `rp4-gateway`) that routes
+192.168.0.0/24 into its `sdwan0`. kevin-ai runs the headless client too
+(service key `/etc/twingate/service_key.json`). On 2026-12-13 its only resource
+was `PC` = 192.168.1.115, which is why HA timed out.
 
-- **Presence: HA pushes it to JARVIS.** This direction already works. An HA
-  automation on the phone's WiFi sensor sends a `rest_command` to a new brain
-  endpoint, `POST /presence`, with a token, beside `_http_notify`. That is an
-  event and not a poll, so it is instant. JARVIS also asks for the state at
-  startup when it can (below), and otherwise assumes "away" until told.
-- **Speaking: JARVIS must call HA.** That needs one of these:
-  1. a **port forward on the Archer**, 8123 from its WAN side (the 0.x LAN) to
-     the rp4. This is reachable only from the 0.x LAN, not from the internet,
-     since the Archer's WAN is the home LAN. **Chosen by the owner
-     (2026-12-13).** It needs a DHCP reservation for the rp4, so the forward
-     does not go stale. The brain's `[home] url` is
-     `http://<archer-wan-ip>:8123`;
-  2. Tailscale on the rp4 and on the brain (`sdwan0` on kevin-ai suggests an
-     overlay is already there);
-  3. a Cloudflare tunnel for HA with an Access service token. This is the
-     heaviest option, and it puts HA on the internet.
+- **Speaking and controlling: a Twingate resource.** Add "Home Assistant" =
+  `192.168.1.169`, **TCP 8123 only**, granted to **kevin-ai's service
+  account**. Never grant it to `rp4-gateway`: that account must not get a
+  192.168.1.x resource, or the rp4 routes its own LAN replies into the tunnel.
+  The brain then calls `http://192.168.1.169:8123` directly (`[home] url`).
+  This is encrypted end to end, limited to one port, and revoked in one place.
+- **Rejected: a port forward on the Archer** (first chosen, then dropped on
+  2026-12-13 on the owner's request, explained by the Fedora PC session). HA's
+  replies to 192.168.0.x would go into the rp4's Twingate route instead of back
+  through the Archer's NAT (the Archer also has a static route
+  192.168.0.0/24 → 192.168.1.169), so the connection would break. And it would
+  expose HA, with an admin-equivalent token in plain HTTP, to every device on
+  192.168.0.x, around the rp4's UFW and Twingate's access control. If the
+  owner already created the forward, remove it.
+- **Check the pod path.** The dev brain on the host uses `sdwan0` directly.
+  The `jarvis-brain` pod's traffic must leave the node the same way (k3s/flannel
+  SNATs traffic leaving the cluster CIDR, so it should follow the host's
+  route). Verify it with a **real request** from both, `curl -H "Authorization:
+  Bearer …" http://192.168.1.169:8123/api/` → `{"message":"API running."}`,
+  not a port probe: the Twingate client accepts TCP on any port locally.
+- **Presence: HA pushes it to JARVIS.** An HA automation on the phone's WiFi
+  sensor sends a `rest_command` to a new brain endpoint, `POST /presence`, with
+  a token, beside `_http_notify`. That is an event and not a poll, so it is
+  instant. HA→brain follows the rp4's own Twingate route to 192.168.0.x, which
+  already works (the laptop reaches 192.168.0.100). At startup JARVIS also reads
+  the state once over the resource above, and assumes "away" until it knows.
 
 **The presence gate** (`[home] presence = "wifi"`):
 
@@ -391,9 +404,10 @@ a fake cybernews feed with one critical story that hits a server:
 1. **Which PC is watched**, kevin-ai or the Fedora desktop, and is it GNOME on
    Wayland? (Part 0 checks this, but the answer decides how much the setup asks
    of him.)
-2. ~~How the brain reaches Home Assistant~~: **a port forward on the Archer**
-   (decided 2026-12-13). Still needed: the forward itself, the Archer's WAN IP
-   and an HA long-lived token for JARVIS.
+2. ~~How the brain reaches Home Assistant~~: **Twingate** (decided
+   2026-12-13, replacing the port forward). Still needed: the resource in the
+   Twingate admin (part E) and an HA long-lived token for JARVIS in `.env`
+   (`HA_TOKEN`).
 3. **The CPU server**: its node name, and does it join k3s as a worker (so the
    observer gets a `nodeSelector`) or run plain services?
 4. Should the inventory grow **versions** (k3s 1.x.y, kernel, NVIDIA driver)?
