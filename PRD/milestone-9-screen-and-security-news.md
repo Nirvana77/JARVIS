@@ -7,7 +7,9 @@ first, react to cybernews that is important and that can affect the day to day
 and my k3s + AI PC security. Let's start there, but I would like to have
 JARVIS connected to my cameras. That can wait."* And during planning: *"Could
 we connect him to my Google Home? And only speak when the WiFi in my Home
-Assistant sees my phone? I would like to connect him to both if possible."*
+Assistant sees my phone? I would like to connect him to both if possible."* And: *"Also can we connect
+him to the alarm-stack and have that announced when I'm home if something
+happens?"*
 
 | Question | Answer |
 |---|---|
@@ -15,6 +17,7 @@ Assistant sees my phone? I would like to connect him to both if possible."*
 | React to what? | **Security news that affects the owner's own machines**: the k3s cluster (nodes, apps, the ESXi host) and the AI PC (`kevin-ai`), plus news big enough to matter day to day. |
 | Where does he speak? | **Through Google Home too**: the Living Room Nest Mini, by way of Home Assistant. |
 | When may he speak? | **Only when the phone is on the home WiFi**, as Home Assistant sees it. |
+| The alarm-stack? | **Announced when he is home**, by the same presence gate. |
 | Who judges the news? | **cybernews does**, and it already does this. JARVIS does not read RSS or rank stories again. |
 
 ## Where things stand today (2026-12-13)
@@ -237,7 +240,64 @@ ask JARVIS …" needed Conversational Actions, which Google shut down in June
 Google Home is an **output** for JARVIS. You talk to him through the watch, the
 PC's mic or an edge, as now.
 
-### F. Reacting to the screen
+### F. The alarm-stack: alerts announced at home
+
+The alarm-stack (`~/git/alarm-stack`, namespace `alarm-stack`, Forgejo
+`kevin/alarm-stack`) is Prometheus plus Alertmanager. Its alerts are the motorcycle
+tracker (SweTrack: power cut, unexpected motion, geofence, battery), the
+homelab (nodes, disks, the NAS, Ollama, Jellyfin, Forgejo, the tunnel), the
+media services, the OTA gateway and kevin-ai being busy. Everything goes to one
+receiver, `ntfy` (a webhook to the shim, which pushes to the phone).
+Alertmanager already applies the commute mute, the repeat intervals and the
+inhibit rules.
+
+**JARVIS hears exactly what the phone hears.** It gets a second
+`webhook_configs` entry **in the existing `ntfy` receiver**, not a new route,
+so every mute, inhibit and repeat applies to JARVIS unchanged, and
+`Watchdog` (its own receiver) never reaches him. This is a change in the
+alarm-stack repo, which deploys on push through its CI.
+
+- The target is a new brain endpoint, `POST /alerts`, in Alertmanager's webhook
+  format. It is authenticated with a bearer token from a `credentials_file`,
+  the same way the healthchecks URL is kept out of git.
+- **Both brains** get it (two `webhook_configs`): the pod by its Service, the
+  dev brain at `192.168.0.10`. Whichever holds the attention lease (part D)
+  speaks, and the alert's `fingerprint` plus `startsAt` in
+  `data/attention/announced.jsonl` makes it once only. Alertmanager's
+  repeats (every 15 min for critical) are therefore not repeated aloud.
+- `send_resolved: true`: "The NAS volume is healthy again, sir." This is said
+  only for an alert JARVIS announced, and only at a break.
+- `alarm-stack`'s NetworkPolicy restricts ingress only, so Alertmanager can
+  already call out. The `jarvis-brain` pod's own ingress may need to admit
+  it.
+
+**What gets said, by severity** (the alarm-stack's labels, used as they are):
+
+| Severity | At home | Examples |
+|---|---|---|
+| `critical`, motorcycle (`source="swetrack"`) | **Immediately**, on the Nest Mini and the watch, **even in a call or fullscreen**, outside the per-hour cap. A possible theft is the one thing worth interrupting anything for. | MotorcyclePowerCut, UnexpectedMotion, GeofenceBreach |
+| `critical` / `urgent`, other | Now, except in a call (then the watch, then spoken after the call). | NodeNotReady, OllamaDown, NASVolumeDegraded, ScrapeTargetDown |
+| `high` | At the next break. | MediaServiceDown, ForgejoDown, NodeDiskSpaceHigh |
+| `warning` | Never spoken. It goes in the digest: "anything wrong?", "status report". | Ota*, MotorcycleLowBattery |
+
+**Away from home** nothing is spoken: the phone already has the ntfy push.
+JARVIS keeps a list, and the welcome-back line summarises it, **saying first what
+is still firing** ("While you were out, worker-2 went down for twelve minutes and
+recovered. The NAS volume is still degraded.").
+
+**Asking.** A `status_report` builtin ("anything wrong?", "any alerts?")
+reads Alertmanager's `GET /api/v2/alerts` (ClusterIP, which needs the
+`jarvis-brain` pod added to `alarm-stack`'s default-deny NetworkPolicy, as its
+CLAUDE.md requires for every new client) and joins in the
+`cluster_status` builtin's view. "Silence that for an hour" creates an
+Alertmanager silence, so the phone stops too. It is confirmed by voice first,
+because it mutes the phone as well.
+
+The wording is a template per alert in the persona's voice, filled from the
+labels and annotations (`summary`, `node`, `device_id`). An alert with no
+template uses its `summary` annotation, and the local reasoner only shortens it.
+
+### G. Reacting to the screen
 
 A few reactions in this milestone, each with its own `[attention]` switch and
 cooldown, because more of them is how this gets switched off:
@@ -246,7 +306,7 @@ cooldown, because more of them is how this gets switched off:
    URL or a CVE id in the title or the OCR): one line about which machines it
    touches, if he has not heard it from JARVIS already. "That one is on
    worker-1's k3s, sir."
-2. **A held story at a break.** This is part D's "next break", driven by the
+2. **A held story or alert at a break.** This is part D's "next break", driven by the
    observer's state.
 3. **A test run keeps failing** (the same failing signal three times in 10
    minutes): "Shall I note it, sir?". The reasoner may offer a hint drawn from the
@@ -278,6 +338,13 @@ cybernews:
   signed WAV URL that expires; HA unreachable falls back to the watch; the
   `home` skill refuses an entity not in `allowed_entities`; `HA_TOKEN` never
   appears in a log or in the sandbox env.
+- **Alarm-stack**: a fixture of real Alertmanager webhook bodies (firing,
+  repeat, resolved, grouped) goes through the table above. A repeat is not
+  re-spoken. Resolved is said only for an announced alert. A motorcycle
+  critical breaks through a call and the hourly cap. Away gives the
+  welcome-back summary with "still firing" first. A wrong token gets 401.
+  `amtool check-config` passes on the changed `alertmanager.yml` (the
+  alarm-stack's own CI runs it).
 - **Wording**: every announcement names the hit servers and the severity, and
   passes `voice.py`'s content check.
 - **Threads**: the attention task, the agent's sender and the observer's
@@ -290,6 +357,9 @@ a fake cybernews feed with one critical story that hits a server:
 
 - typing in VS Code: held; going idle: spoken within one interval;
 - in a call: watch only; after the call: spoken;
+- a test alert posted to Alertmanager (`amtool alert add`, label
+  `source=jarvis-test`): spoken at home, once, then "resolved" after it
+  expires; a fake MotorcyclePowerCut interrupts a call;
 - phone's WiFi off: silent; back on: the welcome-back line on the Nest Mini,
   and the music resumes after it;
 - "explain it" gives cybernews's explanation; "not now" defers it;
