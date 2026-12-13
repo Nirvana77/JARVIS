@@ -184,6 +184,41 @@ then a follow-up without it, was answered. The brain's threads were flat (68
 → 68), and the edge ended with only its main and asyncio threads. Not yet: a
 real mic in the real room (the laptop), and an evening of TV for false wakes.
 
+**Part C built** on branch `m11-rooms` (multi-room core). It was found
+when the laptop's edge got a kick loop: the brain refused a second device
+while the watch was connected. Now:
+
+- Every authorised edge stays connected, and **one holds the floor** (the
+  conversation). Whoever speaks while JARVIS is idle takes it. The first
+  device to connect holds it until then, so the watch alone behaves exactly
+  as before.
+- **A room that speaks while another holds the floor** says nothing for
+  `ECHO_S` (2 s), then hears "One moment, sir." and is answered when the
+  floor is free (it gives up after 90 s).
+- **One "Hey Jarvis" heard by two rooms is one turn.** Two rules, both
+  measured against the tests' races: the same words from another room within
+  2 s, or anything from another room within 2 s of a room taking the floor by
+  speaking.
+- **A room without the floor cannot disturb the holder's conversation**:
+  its `speaking`, Whisper-in-flight, `interrupt` and `playbackDone` touch
+  only itself, and the holder's open window does not let it skip the name.
+- **Tools go to the device that declared them** (notify, the power log, the
+  watch's tools, OTA to the device that can flash itself).
+- The simultaneous-wake rule in part C's plan ("best score within 400 ms")
+  became the simpler first-admitted-wins rule above. Revisit if the PC and the
+  laptop often both hear one wake word and the wrong one answers.
+
+Verified: 11 new tests (`tests/test_rooms.py`), full suite 1392 passed,
+2 skipped. Two old tests changed on purpose, because both pinned the
+pre-M11 design: "a second device is refused" (now: welcome, still with its
+own token) and "the edge requirements are exactly three" (now four, with
+python-dotenv). Dry-run: a real `serve` with real Whisper and two real
+edges (livingroom with the wake word, watch by name), with Piper recordings
+for both mics. Both stayed connected. The watch asking mid-conversation got
+"One moment, sir." and then its answer 3 s after the living room's standby.
+One "Hey Jarvis, open GitHub" fed to both rooms at once got one answer. The
+brain had 66 threads at the end, in line with part B's 68.
+
 ## Spike first (half a day, on the laptop)
 
 - Run today's edge on the laptop against the dev brain: does the mic work
