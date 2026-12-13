@@ -228,6 +228,21 @@ for both mics. Both stayed connected. The watch asking mid-conversation got
 One "Hey Jarvis, open GitHub" fed to both rooms at once got one answer. The
 brain had 66 threads at the end, in line with part B's 68.
 
+**The laptop is live (2026-12-13).** Part C was merged (`865e1a2`) and the
+laptop runs the edge as a `systemd --user` service (linger on, so it starts
+at boot without a login), connected alongside the watch with no kick loop.
+The first sofa test failed: no wake at all. Measured over SSH, the cause was
+the mic: with Internal Mic Boost +30 dB and Capture 100%, a **silent** room
+recorded at −8 dBFS and clipped, so speech could not rise above the
+amplified noise. At boost 0 dB and capture 70% (+15.75 dB), the quiet room is
+about −54 dBFS. That level is saved (`alsactl store`), and `navanda` is in the
+`audio` and `video` groups so the service keeps the mic (and the camera)
+after logout. **Then the owner said "Hey Jarvis" from the sofa and from the
+far end of the room, and it worked.** Reach the laptop as
+`ssh navanda@192.168.1.243` from kevin-ai. Its path to the brain runs through
+kevin-ai's Twingate connector (a restart of the connector drops it for one
+reconnect).
+
 ## Spike first (half a day, on the laptop)
 
 - Run today's edge on the laptop against the dev brain: does the mic work
