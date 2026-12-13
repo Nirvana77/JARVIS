@@ -1300,7 +1300,7 @@ class RemoteServer:
             finally:
                 self.link.end_transcribe()
             if heard is not None:
-                await self._admit(session, heard.text)
+                await self._admit(session, heard.text, woke=msg.get("woke") is True)
             return
         if kind == P.C2S.SPEAKING:
             session.window.speaking(msg["on"])
@@ -1357,8 +1357,15 @@ class RemoteServer:
 
     # -- the gate ------------------------------------------------------
 
-    async def _admit(self, session: DeviceSession, text: str) -> None:
-        """One transcript, through the mode commands and then the gate."""
+    async def _admit(self, session: DeviceSession, text: str, *, woke: bool = False) -> None:
+        """One transcript, through the mode commands and then the gate.
+
+        ``woke``: the edge's own wake word fired in this segment (M11). It is
+        logged, and deliberately **not** treated as the address: measured on
+        real speech, "Hey Travis, pass me the remote" wakes openWakeWord at
+        0.82–0.88. The wake word decides what leaves the room; the name in
+        the transcript still decides what JARVIS acts on, so a false wake
+        costs one transcription and nothing else."""
         connection = session.connection
         routed = route(
             text,
@@ -1368,6 +1375,9 @@ class RemoteServer:
             # reply, or a fragment of this thought is already being held.
             conversation=self.link.conversation or session.window.held,
         )
+        if woke and routed.kind == "dropped":
+            log.info("woke on %s but not addressed (a false wake?): %r",
+                     connection.device_id, text)
 
         if routed.kind == "mode":
             await self._set_mode(session, routed.to)

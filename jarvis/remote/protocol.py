@@ -87,7 +87,7 @@ class C2S:
 
     HELLO = "hello"          # {protocol, token, device_id, fw?, tools?} — first, within 10 s
     PAIR = "pair"            # {protocol, device_id, key} — first, instead of hello: no token yet
-    AUDIO = "audio"          # {pcm, final?, reason?, floor_db?, peak_db?}
+    AUDIO = "audio"          # {pcm, final?, reason?, floor_db?, peak_db?, woke?}
     SPEAKING = "speaking"    # {on} — sent the moment the segmenter opens/closes
     INTERRUPT = "interrupt"  # {} — the button's cancel, or a spoken "stop"
     CONTROL = "control"      # {action, args}
@@ -174,8 +174,13 @@ def audio(
     reason: str | None = None,
     floor_db: int | None = None,
     peak_db: int | None = None,
+    woke: bool = False,
 ) -> dict:
     msg: dict[str, Any] = {"type": C2S.AUDIO, "pcm": pcm_b64, "final": final}
+    if woke:
+        # M11: the edge's own wake word fired in this segment. Logged by the
+        # brain; the name in the transcript is still what addresses JARVIS.
+        msg["woke"] = True
     if reason is not None:
         msg["reason"] = reason
     if floor_db is not None:

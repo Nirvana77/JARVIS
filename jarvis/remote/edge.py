@@ -13,6 +13,11 @@ closes one, send the segment, and play back the sentences that come the other
 way. Everything else — transcription, addressing, skills, persona, speech
 synthesis — happens on the brain.
 
+With ``[edge] wake_word`` set (M11), the mic stays open but nothing it hears
+leaves the machine before the wake word: ``jarvis/remote/wakegate.py`` decides
+what goes. That needs openWakeWord (``requirements-edge-wake.txt``), loaded only
+then; without the setting the edge imports no model at all.
+
 Echo, stated plainly: while it is playing an answer the edge does not feed its
 segmenter at all, and it keeps ignoring input for a short tail afterwards. So
 the Pi cannot hear itself — and it cannot hear you over itself either. Voice
@@ -34,6 +39,7 @@ import numpy as np
 from jarvis.audio.player import Player
 from jarvis.audio.segment import Segmenter, float_to_pcm16, resample_to
 from jarvis.remote import protocol as P
+from jarvis.remote.wakegate import WakeGate
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +47,9 @@ log = logging.getLogger(__name__)
 #: it to. Two short notes, so "it isn't listening" is never silent.
 _EARCON_HZ = (660, 440)
 _EARCON_MS = 90
+
+#: The wake chime: the offline earcon's two notes the other way up.
+_WAKE_HZ = tuple(reversed(_EARCON_HZ))
 
 #: After playback, keep ignoring the microphone this long: the tail of the
 #: speaker, and the room's own reverberation of it.
@@ -50,9 +59,18 @@ _ECHO_TAIL_S = 0.2
 _PART_GAP_S = 0.15
 
 
-def _earcon(sample_rate: int = 16_000) -> np.ndarray:
+def load_wake_scorer(model: str):
+    """openWakeWord's model for ``[edge] wake_word``. Imported here, and only
+    when a wake word is configured: the plain edge must stay installable on a
+    Pi with no ONNX at all (tests/test_edge_imports.py)."""
+    from jarvis.audio.wake import WakeWord
+
+    return WakeWord(model).load()
+
+
+def _earcon(sample_rate: int = 16_000, notes=_EARCON_HZ) -> np.ndarray:
     parts = []
-    for hz in _EARCON_HZ:
+    for hz in notes:
         n = int(sample_rate * _EARCON_MS / 1000)
         t = np.arange(n, dtype=np.float32) / sample_rate
         envelope = np.minimum(1.0, np.minimum(t * 40, (n / sample_rate - t) * 40))
@@ -138,7 +156,7 @@ class Microphone:
 class Edge:
     """One edge device: connect, listen, speak, reconnect."""
 
-    def __init__(self, config, *, connect=None) -> None:
+    def __init__(self, config, *, connect=None, wake=None) -> None:
         self.config = config
         self.edge = config.edge
         self.options = self.edge.segmenter_options()
@@ -153,6 +171,13 @@ class Edge:
             sample_rate=self.options.sample_rate,
         )
         self._connect = connect  # injected in tests; defaults to websockets.connect
+        #: M11: the wake-word gate, when [edge] wake_word is set. ``wake`` is
+        #: the scorer (run_edge loads it; tests inject one).
+        self.wake: WakeGate | None = None
+        if self.edge.wake_word and wake is not None:
+            self.wake = WakeGate(
+                wake, threshold=self.edge.wake_threshold, follow_s=self.edge.wake_follow_s
+            )
 
         self.mode = config.addressing.default_mode
         self.mic_wanted = True          # the brain's `mic{on}` switch
@@ -208,24 +233,52 @@ class Edge:
         """Frames in, segments out. One task, one segmenter, no locks."""
         assert self._frames is not None
         while self.running:
-            frames = await self._frames.get()
-            if time.monotonic() < self._muted_until:
-                continue  # our own voice, or its tail
-            segments = self.segmenter.push(self.mic.to_wire(frames))
-            await self._report_speaking()
-            for segment in segments:
-                await self._send_segment(segment)
+            await self._process(await self._frames.get())
+
+    async def _process(self, frames: np.ndarray) -> None:
+        if time.monotonic() < self._muted_until:
+            return  # our own voice, or its tail (so no wake word in it either)
+        wire = self.mic.to_wire(frames)
+        # Push-to-talk: the hold is the address, the wake word plays no part.
+        gate = None if self.ptt else self.wake
+        if gate is not None and gate.feed(wire):
+            await self._on_wake(gate)
+        segments = self.segmenter.push(wire)
+        if gate is not None:
+            gate.speaking(self.segmenter.speaking)
+        await self._report_speaking()
+        for segment in segments:
+            if gate is not None and not gate.admit(segment):
+                continue  # never heard the wake word: it stays here
+            await self._send_segment(segment, woke=gate is not None and gate.marked())
+
+    async def _on_wake(self, gate: WakeGate) -> None:
+        log.info("wake word (score %.2f)", gate.last_score)
+        if self.edge.wake_earcon and self._speech is not None:
+            # Queued, so it never plays over an answer; and it does not mute
+            # the mic, because the command usually follows in the same breath.
+            self._speech.put_nowait(
+                {"local": "wake", "pcm": _earcon(self.options.sample_rate, _WAKE_HZ),
+                 "sample_rate": self.options.sample_rate}
+            )
+        late = gate.take_late()
+        if late is not None:
+            await self._send_segment(late, woke=gate.marked())
 
     async def _report_speaking(self) -> None:
         """Sent the moment the detector flips, and *before* the audio: the
         brain's hold window needs to know somebody is still talking while the
         first half of their sentence is still in Whisper."""
-        if self.segmenter.speaking == self._speaking_sent:
+        speaking = self.segmenter.speaking
+        if self.wake is not None and not self.ptt and not self.wake.open:
+            # Before the wake word, not even "somebody is talking" goes out.
+            speaking = False
+        if speaking == self._speaking_sent:
             return
-        self._speaking_sent = self.segmenter.speaking
+        self._speaking_sent = speaking
         await self._send(P.speaking(self._speaking_sent))
 
-    async def _send_segment(self, segment) -> None:
+    async def _send_segment(self, segment, *, woke: bool = False) -> None:
         if self._ws is None:
             # Recorded with nowhere to send it. Dropped, not queued: a command
             # replayed minutes late is worse than a lost one.
@@ -238,11 +291,13 @@ class Edge:
                 reason=segment.reason,
                 floor_db=segment.floor_db,
                 peak_db=segment.peak_db,
+                woke=woke,
             )
         )
         log.info(
-            "segment %dms %s floor %d peak %d",
+            "segment %dms %s floor %d peak %d%s",
             segment.duration_ms, segment.reason, segment.floor_db, segment.peak_db,
+            " (woke)" if woke else "",
         )
 
     # -- the button ----------------------------------------------------
@@ -308,6 +363,10 @@ class Edge:
         assert self._speech is not None
         while self.running:
             msg = await self._speech.get()
+            if msg.get("local"):
+                # The edge's own sound (the wake chime): no mute, no report.
+                await asyncio.to_thread(self.player.play, msg["pcm"], msg["sample_rate"])
+                continue
             pcm = P.decode_pcm(msg["pcm"])
             rate = int(msg["sample_rate"])
             self._playing_id = msg["id"]
@@ -318,6 +377,8 @@ class Edge:
             self._muted_until = time.monotonic() + _ECHO_TAIL_S
             self.segmenter.reset()
             self._speaking_sent = False
+            if self.wake is not None:
+                self.wake.activity()  # the follow-up window runs from here
             if not finished:
                 self._playing_id = None
                 continue
@@ -387,6 +448,8 @@ class Edge:
             return
         if kind == P.S2C.STATE:
             mode, mic = msg.get("mode"), msg.get("mic")
+            if msg.get("value") == "standby" and self.wake is not None:
+                self.wake.close()  # the brain's conversation is over
             if mode:
                 self.mode = mode
             if isinstance(mic, bool):
@@ -433,9 +496,14 @@ class Edge:
             self._ws = None
             self.mic.stop()
             self.segmenter.reset()
+            if self.wake is not None:
+                self.wake.close()
 
     async def run(self) -> None:
         """Connect, and keep connecting. Backs off up to ``reconnect_max_s``."""
+        if self.edge.wake_word and self.wake is None:
+            # Fail closed: never fall back to sending everything it hears.
+            raise RuntimeError(f"wake word {self.edge.wake_word!r} configured but not loaded")
         self._loop = asyncio.get_running_loop()
         self._frames = asyncio.Queue(maxsize=256)
         self._speech = asyncio.Queue()
@@ -491,7 +559,22 @@ class Edge:
 
 
 def run_edge(config) -> int:
-    edge = Edge(config)
+    scorer = None
+    if config.edge.wake_word:
+        try:
+            scorer = load_wake_scorer(config.edge.wake_word)
+        except Exception as exc:  # noqa: BLE001 — missing package, missing model
+            # Fail closed: an edge that was asked for a wake word and cannot
+            # run one must not fall back to sending everything it hears.
+            print(
+                f"error: the wake word {config.edge.wake_word!r} cannot run here "
+                f"({type(exc).__name__}: {exc}).\n"
+                "  pip install -r requirements-edge-wake.txt, "
+                "or set [edge] wake_word = \"\" for the M3 behaviour.",
+                flush=True,
+            )
+            return 2
+    edge = Edge(config, wake=scorer)
     if not config.edge_token:
         print(
             "error: no JARVIS_EDGE_TOKEN in .env — the brain will refuse this device.",
@@ -502,6 +585,12 @@ def run_edge(config) -> int:
         f"JARVIS edge '{config.edge.device_id}' -> {config.edge.server_url}. Ctrl-C to quit.",
         flush=True,
     )
+    if edge.wake is not None:
+        print(
+            f"  listening for {config.edge.wake_word!r} on this machine "
+            f"(threshold {config.edge.wake_threshold:.2f}); nothing is sent before it.",
+            flush=True,
+        )
     try:
         asyncio.run(edge.run())
     except KeyboardInterrupt:

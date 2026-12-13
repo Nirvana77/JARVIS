@@ -458,6 +458,11 @@ Rules worth knowing before changing things:
   `.env`. Never pass the brain's environment to sandboxed code: on this machine
   `unshare` is unavailable, so there is no network isolation either.
 - **The edge's import graph stays light** (`tests/test_edge_imports.py`).
+  The one exception is behind a setting: `[edge] wake_word` (M11) loads
+  openWakeWord from `requirements-edge-wake.txt`, only in `run_edge`. Then
+  nothing the mic hears leaves the machine before "Hey Jarvis"
+  (`jarvis/remote/wakegate.py`). The wake word is not the address: the brain
+  still wants the name in the transcript.
 
 ### The cluster (`cluster_status`)
 

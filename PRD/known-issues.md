@@ -349,3 +349,23 @@ introduce each param (e.g. `"count": {"type": "integer", "after": ["roll"]}`) so
 extraction has a frame to look in. Asking the skill's examples which number
 filled which param would also work: the factory writes "roll two twenty sided
 dice" as an example and could mark `two` as `count`.
+
+## 21. `serve` killed with SIGTERM leaves its whisper and voder running
+
+Found in the M11 part B dry-run (2026-12-13). `serve` shuts down cleanly only
+on Ctrl-C (`KeyboardInterrupt`): then the supervisor stops the two services it
+started. There is no SIGTERM handler, so `kill <pid>` ends the brain at once
+and its `services/whisper` and `services/voder` children keep running, holding
+their ports; the next `serve` then *adopts* them (by design), which hides it.
+A brain started in the background from a script cannot be stopped with SIGINT
+at all: a non-interactive shell starts background jobs with SIGINT ignored, and
+Python keeps it that way.
+
+Not a problem under systemd or k8s, which kill the whole cgroup or container.
+It bites when a brain is stopped by hand or by a test script.
+
+### Fix, when someone takes it
+
+In `run_server_mode`, `loop.add_signal_handler(SIGTERM, …)` doing what Ctrl-C
+does: cancel the main task so the `finally` blocks (services, hooks, attention
+lease) run.

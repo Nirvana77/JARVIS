@@ -382,6 +382,16 @@ class EdgeConfig:
     output_pipewire_node: str = ""
     #: raw `[edge.segment]` overrides of Mike's measured defaults
     segment: dict = field(default_factory=dict)
+    #: M11: an on-device wake word ("hey_jarvis", openWakeWord's bundled model,
+    #: or a path to an .onnx). Set, nothing the mic hears is sent before it;
+    #: needs requirements-edge-wake.txt. "" = no wake word (the M3 behaviour).
+    wake_word: str = ""
+    wake_threshold: float = 0.5
+    #: follow-ups without the wake word, this long after it or after JARVIS's
+    #: last answer; keep it below the brain's [capture] follow_up_s (10)
+    wake_follow_s: float = 8.0
+    #: a short rising chime when it wakes
+    wake_earcon: bool = True
 
     def segmenter_options(self):
         """Build the :class:`~jarvis.audio.segment.SegmenterOptions` for this
@@ -890,6 +900,10 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
             input_pipewire_node=str(edge.get("input_pipewire_node", "")),
             output_pipewire_node=str(edge.get("output_pipewire_node", "")),
             segment=dict(_section(edge, "segment")),
+            wake_word=str(edge.get("wake_word", "")).strip(),
+            wake_threshold=min(0.99, max(0.05, float(edge.get("wake_threshold", 0.5)))),
+            wake_follow_s=max(2.0, float(edge.get("wake_follow_s", 8.0))),
+            wake_earcon=bool(edge.get("wake_earcon", True)),
         ),
         attention=_attention_config(attention),
         home=_home_config(home),
