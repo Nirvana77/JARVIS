@@ -1321,7 +1321,10 @@ class RemoteServer:
         session.task = asyncio.ensure_future(self._hold_loop(session))
         log.info("edge %s connected from %s (mode %s)", device_id, peer, session.mode)
         await connection.send(P.ready(session.mode, speech=False))
-        state = self.link.state if self._holds_floor(session) else "standby"
+        # Another room's conversation is not this device's standby: `standby`
+        # is what a battery edge (the watch) powers down on, so a device that
+        # joins while another room holds the floor hears `idle`.
+        state = self.link.state if self._holds_floor(session) else "idle"
         await connection.send(P.state(state, session.mode, connection.mic_on))
         image = self.firmware.offer(device_id, msg.get("fw"))
         if image is not None:
@@ -1359,8 +1362,13 @@ class RemoteServer:
             # socket's cleanup gets here: only remove our own.
             if self.sessions.get(device_id) is session:
                 del self.sessions[device_id]
+            held = self._holds_floor(session)
             self.link.disconnect(connection)
             log.info("edge %s gone", device_id)
+            if held and self.sessions:
+                # The watch powering down must not leave JARVIS speaking to
+                # nobody while the laptop is right there.
+                asyncio.ensure_future(self._hand_over())
 
     async def _message(self, session: DeviceSession, intake: AudioIntake, raw) -> None:
         connection = session.connection
@@ -1580,6 +1588,23 @@ class RemoteServer:
         self._floor_taken = (session.connection.device_id, time.monotonic())
         log.info("floor: %s -> %s", before, session.connection.device_id)
 
+    async def _hand_over(self, timeout_s: float = 30.0) -> None:
+        """The device with the floor went away (a battery edge powering down,
+        one out of range). Once its turn has wound down, give the floor to
+        the device that has been connected longest: the always-on one."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout_s
+        while loop.time() < end:
+            if self.link.connection is not None:
+                return  # somebody took it by speaking
+            if not getattr(self.link._orchestrator, "in_session", False):
+                session = next(iter(self.sessions.values()), None)
+                if session is not None:
+                    self.link.connect(session.connection)
+                    log.info("floor: -> %s (the previous holder left)", session.connection.device_id)
+                return
+            await asyncio.sleep(0.1)
+
     async def _wait_for_floor(self, session: DeviceSession, text: str, woke: bool,
                               arrived: float) -> None:
         """Wait for the floor, then take the turn. For the first ECHO_S it
@@ -1614,7 +1639,11 @@ class RemoteServer:
         voder = self.link.voder
         if not connection.speech_on or not getattr(voder, "available", False):
             return
-        out = await asyncio.to_thread(voder.speak_or_none, line)
+        try:
+            out = await asyncio.to_thread(voder.speak_or_none, line)
+        except Exception as exc:  # noqa: BLE001 — a courtesy line, never a reason to drop the turn
+            log.warning("could not say %r to %s: %s", line, connection.device_id, exc)
+            return
         if out is not None:
             pcm, rate = out
             self._aside_seq += 1

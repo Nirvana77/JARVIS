@@ -328,3 +328,114 @@ def test_rooms_coming_and_going_leave_no_threads(tmp_path):
     before = len(threading.enumerate())
     run(scenario())
     assert len(threading.enumerate()) <= before
+
+
+# -- the watch is optional, and no room takes the others down ----------------
+
+
+def test_a_device_joining_mid_conversation_is_not_told_to_power_down(tmp_path):
+    """`standby` is what a battery edge (the watch) powers down on. A device
+    that connects while another room holds the floor must hear `idle`, or the
+    watch would switch itself off the moment it woke up."""
+    async def scenario():
+        brain = await Brain(config(tmp_path)).start()
+        try:
+            async with device(brain, ROOM, ROOM_TOKEN), device(brain, WATCH, WATCH_TOKEN) as watch:
+                states = [m["value"] for m in watch.received if m["type"] == "state"]
+                assert states and "standby" not in states, states
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_when_the_watch_leaves_the_room_still_connected_gets_the_floor(tmp_path):
+    """The watch held the floor and powered down: the laptop, which is always
+    on, becomes the device JARVIS speaks to (a background job's line goes
+    there) without having to say anything first."""
+    async def scenario():
+        brain = await Brain(config(tmp_path)).start()
+        try:
+            watch_cm = device(brain, WATCH, WATCH_TOKEN)
+            await watch_cm.__aenter__()
+            async with device(brain, ROOM, ROOM_TOKEN):
+                assert brain.link.connected_device_id == WATCH
+                await watch_cm.__aexit__(None, None, None)
+                for _ in range(40):
+                    await asyncio.sleep(0.05)
+                    if brain.link.connected_device_id == ROOM:
+                        break
+                assert brain.link.connected_device_id == ROOM
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_the_holder_vanishing_mid_turn_does_not_strand_a_waiting_room(tmp_path):
+    """The watch is mid-conversation and drops off (battery, out of range):
+    the turn it was in ends, and the laptop that was waiting gets its turn."""
+    async def scenario():
+        brain = await Brain(
+            config(tmp_path, follow_up_s=4.0),
+            transcriber=FakeTranscriber("Jarvis, search black holes", "Jarvis, open github"),
+        ).start()
+        try:
+            watch_cm = device(brain, WATCH, WATCH_TOKEN)
+            watch = await watch_cm.__aenter__()
+            async with device(brain, ROOM, ROOM_TOKEN) as room:
+                await watch.say()
+                await speech_of(watch)
+                await room.say()  # waits: the watch's follow-up window is open
+                await room.expect("heard")
+                await asyncio.sleep(0.3)
+                await watch_cm.__aexit__(None, None, None)  # the watch powers down
+                for _ in range(3):
+                    msg = await speech_of(room, timeout=10)
+                    if msg["text"] != ONE_MOMENT:
+                        break
+                assert [c[0] for c in brain.registry.calls] == ["search", "open_app"]
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_a_waiting_room_still_gets_its_turn_when_the_voder_fails(tmp_path):
+    """'One moment, sir.' is a courtesy: if it cannot be spoken, the request
+    behind it must still be answered."""
+    async def scenario():
+        brain = await Brain(
+            config(tmp_path, follow_up_s=3.0),
+            transcriber=FakeTranscriber("Jarvis, search black holes", "Jarvis, open github"),
+        ).start()
+
+        real = brain.link.voder.speak_or_none
+
+        def broken(text, *a, **k):
+            # Only the courtesy line fails, and by raising: `_say_to` must
+            # not let that take the request with it. (The conversation's own
+            # lines go through `speak_or_none`'s contract, which never raises.)
+            if text == ONE_MOMENT:
+                raise ConnectionError("voder down")
+            return real(text, *a, **k)
+
+        try:
+            async with device(brain, WATCH, WATCH_TOKEN) as watch, device(brain, ROOM, ROOM_TOKEN) as room:
+                await watch.say()
+                await speech_of(watch)
+                standby_line = asyncio.ensure_future(speech_of(watch, timeout=15))
+                brain.link.voder.speak_or_none = broken  # from here on
+                await room.say()
+                await room.expect("heard")
+                await room.expect("text", timeout=ECHO_S + 2)  # the line as text, at least
+                for _ in range(40):
+                    await asyncio.sleep(0.25)
+                    if len(brain.registry.calls) == 2:
+                        break
+                assert [c[0] for c in brain.registry.calls] == ["search", "open_app"]
+                standby_line.cancel()
+        finally:
+            await brain.stop()
+
+    run(scenario())

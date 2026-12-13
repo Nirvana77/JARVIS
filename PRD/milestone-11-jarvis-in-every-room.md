@@ -204,11 +204,20 @@ while the watch was connected. Now:
   only itself, and the holder's open window does not let it skip the name.
 - **Tools go to the device that declared them** (notify, the power log, the
   watch's tools, OTA to the device that can flash itself).
+- **The watch is optional, and no room takes the others down** (asked for
+  by the owner: "the watch is a low power device … if one mic quits it does
+  not take the whole system with it"). A device that joins while another
+  room holds the floor is told `idle`, never `standby`, which is what the
+  watch powers down on. When the holder leaves (the watch powering down, or
+  out of range), its turn ends, a waiting room gets its turn, and once JARVIS
+  is idle the floor goes to the device connected longest (the always-on
+  laptop), so a background job's line still has somewhere to go. "One
+  moment, sir." failing to speak never drops the request behind it.
 - The simultaneous-wake rule in part C's plan ("best score within 400 ms")
   became the simpler first-admitted-wins rule above. Revisit if the PC and the
   laptop often both hear one wake word and the wrong one answers.
 
-Verified: 11 new tests (`tests/test_rooms.py`), full suite 1392 passed,
+Verified: 15 new tests (`tests/test_rooms.py`), full suite 1396 passed,
 2 skipped. Two old tests changed on purpose, because both pinned the
 pre-M11 design: "a second device is refused" (now: welcome, still with its
 own token) and "the edge requirements are exactly three" (now four, with
