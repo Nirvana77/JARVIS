@@ -1,0 +1,245 @@
+# Milestone 9: JARVIS watches the screen and the security news
+
+**Asked for:** 2026-12-13, by the owner: *"I set up a server with a lot of CPU
+power on the k3s. Can we use it, with JARVIS at the helm, to create an
+interactive way for JARVIS to see what I'm doing and react?"* Then: *"Screen
+first, react to cybernews that is important and that can affect the day to day
+and my k3s + AI PC security. Let's start there, but I would like to have
+JARVIS connected to my cameras. That can wait."*
+
+| Question | Answer |
+|---|---|
+| See what? | **The screen first.** Cameras come in a later milestone (see the end of this plan). |
+| React to what? | **Security news that affects the owner's own machines**: the k3s cluster (nodes, apps, the ESXi host) and the AI PC (`kevin-ai`), plus news big enough to matter day to day. |
+| Who judges the news? | **cybernews does**, and it already does this. JARVIS does not read RSS or rank stories again. |
+
+## Where things stand today (2026-12-13)
+
+- **JARVIS mostly answers you.** A turn starts with something heard. The only
+  way it speaks first today is a timer firing or `python -m jarvis notify`,
+  which goes through the brain's HTTP notify path
+  (`remote/server.py: _http_notify`) to the watch.
+- **cybernews already sorts the news** (`~/git/cybernews`, namespace
+  `cybernews`, 2 pods, one leader). Its pipeline is RSS, then Ollama, then a
+  severity (low/medium/high/critical), dedup, mutes, "⭐ important" products,
+  then an ntfy push. Its **inventory** (`CyberNews/prod/60-inventory.yaml` in
+  the k8s repo) lists the software on `kevin-ai`, the three k3s nodes, the k3s
+  apps, the rp4, the ntfy droplet and the ESXi host. A story that names that
+  software gets "🖥️ your servers" and goes one priority step up. It can also
+  explain a CVE in plain words (`/explain`).
+- **cybernews has no machine-readable API.** It has pages only (`/`, `/a/<id>`,
+  `/dashboard`), plus the ntfy topic, which needs a login to read.
+- **Nothing knows what the owner is doing.** JARVIS cannot tell a focused hour
+  of coding from an idle screen, so it cannot pick a good moment to speak.
+- **Two brains.** The dev brain and the pod share `data/`, and HAProxy sends
+  the watch to the dev brain whenever it runs. If both of them polled the news,
+  every story would be announced twice.
+
+## The loop this milestone builds
+
+```
+desktop agent (the PC) ──► observer (k3s, the CPU server) ──► activity state
+   window title, app,         OCR on a changed frame              "focused: VS Code, 40 min"
+   idle time, frame on change                                     "idle 6 min" / "in a call"
+                                                                        │
+cybernews ── GET /api/stories?since= (LAN) ──► JARVIS attention loop ◄──┘
+   severity, your-servers hits,                  decides: now / at the next break /
+   CVEs, product, ⭐ important                    in the morning digest / never
+                                                        │
+                                                        ▼
+                                speak (speaker or edge) + watch notify
+                                "Sir, a critical k3s CVE affects all three nodes.
+                                 Shall I explain it?" ─► cybernews /explain
+```
+
+The hard part is not seeing. It is **knowing when to keep quiet.** Every rule
+below leans towards silence.
+
+## Parts, in build order
+
+### 0. Spike: what the desktop allows (half a day, before anything else)
+
+Under Wayland a program cannot read another window's title or take a
+screenshot without help:
+
+- **GNOME on Wayland** (Fedora's default): reading the active window title
+  needs a Shell extension (for example *Window Calls*, over D-Bus).
+  Screenshots go through `xdg-desktop-portal`, which asks for permission once
+  (or every time, depending on the version). Idle time comes from
+  `org.gnome.Mutter.IdleMonitor`.
+- **X11**: `xdotool`/`xprop` and `mss` just work.
+
+Find out which PC the owner sits at, which session type it runs
+(`echo $XDG_SESSION_TYPE`) and which of these works there. Write the result in
+the outcome. **The answer sets part A's design**, so nothing is built before
+it.
+
+### A. The desktop agent (`jarvis/observe/agent.py`, runs on the PC)
+
+A small process with a systemd user unit and a light import graph, like the
+edge's (a test enforces that, the same way as `test_edge_imports.py`). Every
+`interval_s` (default 5) it collects:
+
+- the active app and window title, and the idle seconds;
+- whether something fullscreen is running (game, video, presentation) or a
+  call (the app list in `[observe] call_apps`: Teams, Zoom, Discord, Meet in a
+  browser title);
+- **only when the screen changed** (a perceptual hash differs past a threshold)
+  **and OCR is on**: a downscaled grayscale frame.
+
+It sends this to the observer over an authenticated WebSocket, with a device
+token in `.env` the same way an edge does. **It never sends anything while
+`[observe] paused` is set or the screen is locked.** Privacy rules:
+
+- `[observe] exclude_apps` (default: password managers, banking in a browser
+  title, `keepassxc`, `1password`, `bitwarden`): neither the title nor a
+  frame of these is ever sent.
+- Frames are never written to disk on either side and never logged. Only the
+  derived text state is kept, and only in RAM, for `history_min` (default 30).
+- Saying "stop watching the screen" or "pause observing" stops it at once,
+  and the agent's tray icon shows that it is off.
+
+### B. The observer service (`services/observer/serve.py`, on the CPU server)
+
+A service on the new CPU node (`nodeSelector`), in its own namespace and with
+its own manifests in the k8s repo (`Observer/`), deliberately not importing
+`jarvis`, like `services/whisper`:
+
+- OCR with Tesseract, run only on changed frames, which is well under a second
+  on a strong CPU. The text is reduced to *signals*, not kept whole: an error
+  or traceback seen, a test run failing ("FAILED", "N failed"), a CVE id, a
+  cybernews story URL, a `kubectl`/`ssh` session to a node.
+- An **activity state**, a small JSON with `app`, `title`, `focus_min`,
+  `idle_s`, `fullscreen`, `in_call` and `signals[]`, served on
+  `GET /state` and pushed to JARVIS on change.
+- **No vision model in this milestone.** The title plus OCR answers "what is he
+  doing" well enough for the reactions below. A small vision model on the CPU
+  takes about 5 to 30 s a frame. It comes with the cameras, where there is no
+  title to read.
+
+### C. cybernews: a machine-readable feed (change in the cybernews repo)
+
+`GET /api/stories?since=<ts>` is served **only on the LAN address**
+(`REQ.private`, like server names today) and returns JSON for stories in
+status `relevant`: id, headline, summary, severity, escalated, product,
+app_type, CVEs, the `server_hits` per server, important and muted flags,
+read_at and the story URL. It is a GET with no side effects (unlike `/a/<id>`,
+it must not mark anything read). It needs a network policy in the k8s repo
+that admits the `jarvis-brain` pod and the dev brain's host.
+
+This is chosen over subscribing to the ntfy topic because it gives
+**structured fields** (which servers are hit, which CVEs) and needs no new ntfy
+user, whose creation needs sudo on the droplet.
+
+The owner opening a story in cybernews (`read_at` set) means "already seen":
+JARVIS does not bring it up again.
+
+### D. The attention loop (`jarvis/attention/`, in the brain)
+
+One asyncio task, started like `Knowledge.watch`. It polls cybernews every
+`[attention] news_interval_s` (120) and takes in observer states.
+
+**Only one brain runs it at a time.** It takes a lease file under
+`data/attention/` (an atomic write with an expiry, the way M7's locked writes
+work), and announced story ids go to `data/attention/announced.jsonl`, so the
+two brains never repeat each other, and a restart does not either.
+
+The decision table. **It is code, not the LLM**, so it can be tested and
+explained:
+
+| Story | Owner state | What JARVIS does |
+|---|---|---|
+| critical **and** hits a server (or ⭐ important) | anything except in a call | **Speaks now**, one line, and pushes it to the watch. |
+| critical and hits a server | in a call / fullscreen | Watch notify now, speaks when the call ends. |
+| high and hits a server | focused | Holds it until the **next break**: idle > 60 s, an app switch after a long focus, or the screen unlocked. |
+| high and hits a server | idle / at a break | Speaks. |
+| critical, no server hit ("day to day": a browser 0-day, a big breach) | any | Next break, one line. |
+| anything else | — | Never spoken. It goes in the **digest** ("any security news?" and the morning brief). |
+| muted, or already read in cybernews | — | Never. |
+
+Bounds: at most `max_interrupts_per_hour` (2) spoken interruptions, and nothing
+spoken during `[attention] quiet_hours` (it reuses the shape of cybernews's
+quiet hours: held, then said "overnight" at the first break). "Not now",
+"quiet for an hour" and "do not disturb" are new meta intents in `intents.json`.
+
+**The wording.** A template line in the persona's voice ("Sir, a critical
+flaw in k3s affects master, worker-1 and worker-2."), filled from cybernews's
+fields. The local reasoner only shortens a summary, and voice.py's
+lost-content check still applies. **Claude is not called.** An answer comes from
+cybernews, a skill and the local reasoner, as everywhere else.
+
+**The follow-up.** The announcement opens the follow-up window. "Explain it"
+asks cybernews for its CVE explanation (`/explain`, already built), "open it"
+sends the story link to the watch or the PC, and "mute that product" is
+cybernews's signed mute.
+
+### E. Reacting to the screen
+
+A few reactions in this milestone, each with its own `[attention]` switch and
+cooldown, because more of them is how this gets switched off:
+
+1. **The owner is reading a story or CVE that hits his servers** (a cybernews
+   URL or a CVE id in the title or the OCR): one line about which machines it
+   touches, if he has not heard it from JARVIS already. "That one is on
+   worker-1's k3s, sir."
+2. **A held story at a break.** This is part D's "next break", driven by the
+   observer's state.
+3. **A test run keeps failing** (the same failing signal three times in 10
+   minutes): "Shall I note it, sir?". The reasoner may offer a hint drawn from the
+   OCR'd traceback. It is off by default, the one reaction not about security, and
+   it is here to prove the pipeline generalises.
+
+New skills: `security_news` ("any security news?", "what affects my servers?",
+the digest), `observe_control` (pause/resume/status) and `what_am_i_doing`,
+which reads back the state, so the owner can check what it sees.
+
+## Verification
+
+Tests first (CLAUDE.md order), with fakes for the agent, the observer and
+cybernews:
+
+- **The decision table**, row by row, including the per-hour cap, quiet hours,
+  the call/fullscreen hold and the release at the next break.
+- **Exactly once**: two attention loops on one `data/` dir, only one holds the
+  lease, a story is announced once, and a restart after announcing does not
+  repeat it. Lease expiry hands over.
+- **Read in cybernews means never spoken**; muted means never.
+- **Privacy**: an excluded app sends neither title nor frame; paused or locked
+  sends nothing; no frame reaches the disk or the log (assert on the tmp dir
+  and caplog); the agent's import graph stays light.
+- **Wording**: every announcement names the hit servers and the severity, and
+  passes `voice.py`'s content check.
+- **Threads**: the attention task, the agent's sender and the observer's
+  workers leave no thread behind (`threading.enumerate()` before and after).
+- cybernews side (its own repo): `/api/stories` is refused on the public host,
+  has no side effects (`read_at` is unchanged), and returns `server_hits`.
+
+Dry-run: run the real agent on the owner's desktop against a test observer, and
+a fake cybernews feed with one critical story that hits a server:
+
+- typing in VS Code: held; going idle: spoken within one interval;
+- in a call: watch only; after the call: spoken;
+- "explain it" gives cybernews's explanation; "not now" defers it;
+- thread counts on the brain stay flat across announcements.
+
+## Open questions for the owner
+
+1. **Which PC is watched**, kevin-ai or the Fedora desktop, and is it GNOME on
+   Wayland? (Part 0 checks this, but the answer decides how much the setup asks
+   of him.)
+2. **Where JARVIS speaks** an interruption: the watch only, or a speaker in the
+   room too (the PC's speakers, the Nest Mini via Home Assistant)?
+3. **The CPU server**: its node name, and does it join k3s as a worker (so the
+   observer gets a `nodeSelector`) or run plain services?
+4. Should the inventory grow **versions** (k3s 1.x.y, kernel, NVIDIA driver)?
+   Then "affects your servers" can become "affects your version". That is a
+   cybernews change, and a natural follow-up.
+
+## Later: cameras (a separate milestone, not this one)
+
+What this milestone leaves ready for it: the observer service is where camera
+streams (RTSP) would land, the activity state gains `presence`/`room`, and the
+attention loop already knows how to hold and release. That is where the CPU
+server's power actually goes: person detection on every camera (a small YOLO
+or OpenVINO on CPU, a few frames a second) and a vision model only on events.
+Home Assistant already tracks presence, which is a cheaper first signal.
