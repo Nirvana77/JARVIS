@@ -5,8 +5,24 @@
 presence, the Google Home speaker, the alarm-stack and cybernews. The screen
 (parts 0, A, B, G) is stage 2.
 
-**Not deployed.** Nothing here is merged, applied or pushed. The changes span
-four repos, each on its own branch (see "Deploying").
+**Deployed 2026-12-13** on the owner's go-ahead: cybernews `4c2f1d4`, k8s
+`0619035` (applied), alarm-stack `78629e5` (its CI), JARVIS `develop`
+(the pod rolled, NLU v39), the dev `config.toml` blocks, and one new
+`JARVIS_HOOK_TOKEN` in the dev `.env`, `jarvis-env` and `alertmanager-jarvis`.
+
+**Live checks after deploying:** `GET /api/stories` on the LAN address
+returns the stories, and through the public host 404. jarvis-lb's NodePort
+30766 answers healthz, and `/alerts` without a token gets 401. Alertmanager's
+running config has the second webhook with the token file. A test
+announcement from the pod ("Sir, this is a test announcement…") **played on
+the Nest Mini**: the owner heard it, and HA's history shows the speaker
+playing at volume 0.6 for 5 s.
+
+**Found by that first real announcement and fixed:** Home Assistant answers
+`play_announcement` only once the line has played, so the 8 s call timeout
+turned a line that did play into a "failure", which would also have sent it to
+the watch. The announcement call now waits up to 90 s
+(`Announcer.PLAY_TIMEOUT_S`, with a test).
 
 ## What JARVIS does now
 
@@ -91,7 +107,7 @@ Three new builtins first failed `test_every_builtin_passes_the_validator`
 (`permissions=frozenset()` is not a literal). They now declare `fs_read` /
 `fs_write`, which is what they do.
 
-**Full suite:** 1348 passed, 2 skipped (the baseline before stage 1 was 1250 passed, 2 skipped).
+**Full suite:** 1349 passed, 2 skipped (1348 before the timeout fix) (the baseline before stage 1 was 1250 passed, 2 skipped).
 
 **Dry run** (`python -m jarvis -v serve` from the worktree, on 18765/18766,
 whisper off, its own copy of `data/`, `speaker = ""`, so nothing played in
@@ -122,9 +138,8 @@ and flat at 83 in the third round. That is asyncio's default executor filling
 to its cap (20 workers on 16 cores), not a leak. Unit tests: the hooks and
 the loop leave no thread behind.
 
-**Not tested live:** an announcement actually playing on the Nest Mini (it
-makes a sound in the house, so it waits for the owner's go-ahead), and the
-welcome back with the real phone leaving and returning.
+**Not tested live:** the welcome back with the real phone leaving and
+returning, and a real alarm-stack alert (it comes with the next one that fires).
 
 ## Deploying (for the owner)
 

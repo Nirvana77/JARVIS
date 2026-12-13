@@ -51,11 +51,12 @@ class HomeAssistant:
         self.available = True
         return None if value is None else str(value)
 
-    def call(self, domain: str, service: str, data: dict) -> None:
-        """Call a service. Raises on failure: the caller falls back."""
+    def call(self, domain: str, service: str, data: dict, timeout_s: float | None = None) -> None:
+        """Call a service. Raises on failure: the caller falls back.
+        ``timeout_s``: for a service that answers only once it is done."""
         try:
             r = self._http().post(f"{self.url}/api/services/{domain}/{service}", headers=self._headers,
-                                  json=data, timeout=self.timeout_s)
+                                  json=data, timeout=timeout_s or self.timeout_s)
             r.raise_for_status()
         except Exception as exc:
             self._failed(f"{domain}.{service}", exc)
