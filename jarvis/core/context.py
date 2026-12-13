@@ -13,6 +13,10 @@ reasoner, or ``None``). ``schedule``/``http`` land with the M2 sandbox.
 remember (``jarvis.core.memory.DeviceMemory``): ``remember(text)``,
 ``facts()``. ``None`` when the registry was built without one.
 
+``attention`` (M9) is the attention loop (``jarvis.attention.Attention``):
+``news_digest()``, ``alert_digest()``, ``quiet(minutes)``, ``resume()``.
+``None`` unless ``python -m jarvis serve`` runs with ``[attention] enabled``.
+
 ``knowledge`` is the local knowledge base (M5, ``jarvis.knowledge.Knowledge``),
 or ``None`` when ``[knowledge] enabled = false``.
 """
@@ -26,6 +30,7 @@ from typing import TYPE_CHECKING, Callable
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from jarvis.attention import Attention
     from jarvis.config import Config
     from jarvis.core.memory import DeviceMemory
     from jarvis.core.reasoner import Reasoner
@@ -42,6 +47,7 @@ class Context:
     edges: "EdgeControl | None" = None
     memory: "DeviceMemory | None" = None
     knowledge: "Knowledge | None" = None
+    attention: "Attention | None" = None
     #: what "now" is before the time zone is applied (tests pin it)
     clock: "Callable[[], datetime] | None" = None
 

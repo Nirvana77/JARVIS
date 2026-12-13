@@ -25,6 +25,8 @@ except ModuleNotFoundError:  # .env holds only secrets; M1 needs none
 # Repo root = parent of this package directory. Paths in config.toml are
 # resolved against the current working directory first (CLAUDE.md: "always run
 # from the repo root"), then against this as a fallback.
+log = logging.getLogger(__name__)
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_CONFIG_NAME = "config.toml"
 
@@ -398,6 +400,61 @@ class EdgeConfig:
 
 
 @dataclass(frozen=True)
+class AttentionConfig:
+    """M9: JARVIS speaks first. Alerts from the alarm-stack (an Alertmanager
+    webhook) and stories from cybernews are said aloud when they matter and
+    the owner is home (``[home]``). See PRD/milestone-9-screen-and-security-news.md."""
+
+    enabled: bool = False
+    #: the hooks listener: ``POST /alerts`` (Alertmanager) and ``GET
+    #: /announce/<id>.wav`` (what the Nest Mini plays). A separate port, because
+    #: the brain's own port speaks only the WebSocket handshake.
+    hooks_host: str = "0.0.0.0"
+    hooks_port: int = 8766
+    #: how Music Assistant on the rp4 reaches that listener (jarvis-lb's NodePort)
+    public_url: str = ""
+    #: cybernews's LAN address; "" = no news
+    news_url: str = ""
+    news_interval_s: float = 120.0
+    #: the longest a held item waits for a break
+    max_hold_min: float = 30.0
+    #: urgent (not motorcycle) interruptions spoken per hour before the rest wait
+    max_interrupts_per_hour: int = 2
+    #: in ``[general] timezone``; only the motorcycle alarm is spoken between them
+    quiet_start: str = "23:00"
+    quiet_end: str = "07:00"
+    #: after the phone joins the home WiFi, wait this long before the
+    #: welcome-back line, so it is said indoors rather than at the gate
+    welcome_delay_s: float = 60.0
+    #: one brain at a time speaks (a lease in data/attention); the dev brain
+    #: (1) takes it over from the pod (0). Not a config.toml key: derived.
+    lease_priority: int = 1
+
+
+@dataclass(frozen=True)
+class HomeConfig:
+    """M9: Home Assistant — who is home (the phone on the home WiFi), when is a
+    good moment, and the Nest Mini to speak on. The token is ``HA_TOKEN`` in
+    ``.env``."""
+
+    #: "" = no Home Assistant: nobody is known to be home, so nothing is spoken
+    url: str = ""
+    presence_entity: str = "sensor.samsung_galaxy_fold_7_wi_fi_connection"
+    #: home = the SSID starts with this
+    ssid_prefix: str = "Navanda"
+    #: "away" only after the phone has been off the home WiFi this long
+    away_grace_s: float = 120.0
+    #: while this is not "off", only the motorcycle alarm is spoken
+    dnd_entity: str = "sensor.samsung_galaxy_fold_7_do_not_disturb_sensor"
+    #: playing -> stopped on any of these is a good moment ("the next break")
+    media_players: tuple[str, ...] = ()
+    #: the Music Assistant player announcements are played on; "" = the watch only
+    speaker: str = ""
+    announce_volume: int = 60
+    poll_s: float = 10.0
+
+
+@dataclass(frozen=True)
 class Config:
     general: GeneralConfig = field(default_factory=GeneralConfig)
     persona: PersonaConfig = field(default_factory=PersonaConfig)
@@ -417,6 +474,9 @@ class Config:
     voder: VoderConfig = field(default_factory=VoderConfig)
     addressing: AddressingConfig = field(default_factory=AddressingConfig)
     edge: EdgeConfig = field(default_factory=EdgeConfig)
+    # M9
+    attention: AttentionConfig = field(default_factory=AttentionConfig)
+    home: HomeConfig = field(default_factory=HomeConfig)
     #: repo-root-relative directory for models / NLU artifacts / skill scratch
     data_dir: Path = field(default_factory=lambda: _REPO_ROOT / "data")
     #: Hugging Face token (from .env / env) for authenticated model downloads
@@ -431,6 +491,10 @@ class Config:
     #: M8: JARVIS_GITHUB_TOKEN — pushes its own rewrites to jarvis/self
     github_token: str | None = None
     anthropic_workspace_id: str | None = None
+    #: M9 (.env only): Home Assistant's long-lived token, and the bearer token
+    #: Alertmanager sends to the hooks listener. Never in config.toml, never logged.
+    ha_token: str | None = field(default=None, repr=False)
+    hook_token: str | None = field(default=None, repr=False)
 
     # -- derived paths -------------------------------------------------------
     @property
@@ -619,6 +683,53 @@ def _learning_config(raw: dict) -> LearningConfig:
     )
 
 
+def _clock_time(value, default: str) -> str:
+    """"HH:MM", or the default for anything that is not one."""
+    text = str(value).strip()
+    parts = text.split(":")
+    if len(parts) == 2 and all(p.isdigit() for p in parts):
+        h, m = int(parts[0]), int(parts[1])
+        if 0 <= h < 24 and 0 <= m < 60:
+            return f"{h:02d}:{m:02d}"
+    if text != default:
+        log.warning("config.toml: %r is not a time of day (HH:MM); using %s", value, default)
+    return default
+
+
+def _attention_config(raw: dict) -> AttentionConfig:
+    d = AttentionConfig()
+    return AttentionConfig(
+        enabled=bool(raw.get("enabled", d.enabled)),
+        hooks_host=str(raw.get("hooks_host", d.hooks_host)),
+        hooks_port=int(raw.get("hooks_port", d.hooks_port)),
+        public_url=str(raw.get("public_url", d.public_url)).rstrip("/"),
+        news_url=str(raw.get("news_url", d.news_url)).rstrip("/"),
+        news_interval_s=max(10.0, float(raw.get("news_interval_s", d.news_interval_s))),
+        max_hold_min=max(1.0, float(raw.get("max_hold_min", d.max_hold_min))),
+        max_interrupts_per_hour=max(0, int(raw.get("max_interrupts_per_hour", d.max_interrupts_per_hour))),
+        quiet_start=_clock_time(raw.get("quiet_start", d.quiet_start), d.quiet_start),
+        quiet_end=_clock_time(raw.get("quiet_end", d.quiet_end), d.quiet_end),
+        welcome_delay_s=max(0.0, float(raw.get("welcome_delay_s", d.welcome_delay_s))),
+        # the pod runs where Kubernetes says so; anywhere else is the dev brain
+        lease_priority=0 if os.environ.get("KUBERNETES_SERVICE_HOST") else 1,
+    )
+
+
+def _home_config(raw: dict) -> HomeConfig:
+    d = HomeConfig()
+    return HomeConfig(
+        url=str(raw.get("url", d.url)).rstrip("/"),
+        presence_entity=str(raw.get("presence_entity", d.presence_entity)),
+        ssid_prefix=str(raw.get("ssid_prefix", d.ssid_prefix)),
+        away_grace_s=max(0.0, float(raw.get("away_grace_s", d.away_grace_s))),
+        dnd_entity=str(raw.get("dnd_entity", d.dnd_entity)),
+        media_players=tuple(str(m) for m in raw.get("media_players", d.media_players)),
+        speaker=str(raw.get("speaker", d.speaker)),
+        announce_volume=min(100, max(1, int(raw.get("announce_volume", d.announce_volume)))),
+        poll_s=max(1.0, float(raw.get("poll_s", d.poll_s))),
+    )
+
+
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     """Build a :class:`Config`. Missing file -> all defaults. Env overrides win."""
     if os.environ.get("JARVIS_SANDBOX") != "1":
@@ -651,6 +762,9 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     voder = _section(raw, "voder")
     addressing = _section(raw, "addressing")
     edge = _section(raw, "edge")
+    # M9
+    attention = _section(raw, "attention")
+    home = _section(raw, "home")
 
     # Environment overrides (kept from the 2024 code).
     language = os.getenv("language") or general.get("language", "en")
@@ -777,8 +891,12 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
             output_pipewire_node=str(edge.get("output_pipewire_node", "")),
             segment=dict(_section(edge, "segment")),
         ),
+        attention=_attention_config(attention),
+        home=_home_config(home),
         data_dir=data_dir,
         hf_token=hf_token,
+        ha_token=os.getenv("HA_TOKEN") or None,
+        hook_token=os.getenv("JARVIS_HOOK_TOKEN") or None,
         anthropic_api_key=anthropic_api_key,
         github_token=os.getenv("JARVIS_GITHUB_TOKEN") or None,
         anthropic_workspace_id=anthropic_workspace_id,

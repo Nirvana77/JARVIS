@@ -49,8 +49,11 @@ class Registry:
         edges=None,
         memory=None,
         knowledge=None,
+        attention=None,
     ) -> None:
         self.config = config
+        #: M9: the attention loop, handed to skills as ctx.attention
+        self.attention = attention
         #: M8: builtins running JARVIS's own version (``_apply_overrides``)
         self.overridden: set[str] = set()
         self.reasoner = reasoner
@@ -136,8 +139,9 @@ class Registry:
         edges=None,
         memory=None,
         knowledge=None,
+        attention=None,
     ) -> "Registry":
-        reg = cls(config, reasoner, say, edges, memory, knowledge)
+        reg = cls(config, reasoner, say, edges, memory, knowledge, attention)
         if LEARNED_PACKAGE in packages:
             cls._point_learned_package(config)
         if BUILTIN_PACKAGE in packages:
@@ -187,7 +191,7 @@ class Registry:
         skills/learned/* modules (re-imports everything from scratch)."""
         return Registry.discover(
             self.config, self.reasoner, self.say, edges=self.edges,
-            memory=self.memory, knowledge=self.knowledge,
+            memory=self.memory, knowledge=self.knowledge, attention=self.attention,
         )
 
     # -- introspection -----------------------------------------------------
@@ -215,6 +219,7 @@ class Registry:
             edges=self.edges,
             memory=self.memory.device() if self.memory is not None else None,
             knowledge=self.knowledge,
+            attention=self.attention,
         )
 
     def dispatch(self, label: str, params: dict | None = None) -> str:

@@ -294,6 +294,9 @@ class Orchestrator:
         self.state: State = "idle"
         self.standby = True
         self.running = False
+        #: M9: called (no arguments, on the loop) after each wake session ends:
+        #: the attention loop's "a conversation just ended, a good moment"
+        self.session_listeners: list = []
         self._staged = None  # M2: a gate-passed replacement (nlu, registry)
         self._pending_announcement: str | None = None
         self._announcement_origin: str | None = None
@@ -2579,6 +2582,11 @@ class Orchestrator:
                     self._in_session = False
                     self.state = "idle"
                     self.standby = True
+                    for listener in list(self.session_listeners):
+                        try:
+                            listener()
+                        except Exception:  # noqa: BLE001
+                            log.exception("session listener failed")
         finally:
             self.running = False
             # the re-scan waits for its worker thread before it is done
@@ -2600,6 +2608,11 @@ class Orchestrator:
 
     def stop(self) -> None:
         self.running = False
+
+    @property
+    def in_session(self) -> bool:
+        """A conversation with JARVIS is going on (M9: don't talk over it)."""
+        return self._in_session
 
 
 # -- the notes files, for "forget about …" ---------------------------------------
