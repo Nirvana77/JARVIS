@@ -148,6 +148,8 @@ class DeviceSession:
     calls: dict[str, asyncio.Future] = field(default_factory=dict)
     #: a power log upload under way: resolved with the file count on `done`
     upload: asyncio.Future | None = None
+    #: M11: a request made while another room held the floor, waiting for it
+    waiting: asyncio.Task | None = None
 
 
 @dataclass(frozen=True)
@@ -243,6 +245,23 @@ class EdgeControl:
             return ToolResult("offline")
 
 
+#: M11: an utterance from another device this soon after the floor changed
+#: hands is the same words heard in two rooms (one "Hey Jarvis" through an
+#: open door), and is dropped rather than queued as a second turn.
+ECHO_S = 2.0
+
+#: how long a room waits for the floor before its request is given up
+FLOOR_WAIT_S = 90.0
+
+#: what a room hears when another holds the floor
+ONE_MOMENT = "One moment, sir."
+
+
+def _words(text: str) -> str:
+    """Two transcripts of one sentence, compared: case and punctuation gone."""
+    return " ".join(re.findall(r"[a-z0-9']+", (text or "").lower()))
+
+
 # -- the link --------------------------------------------------------------
 
 
@@ -318,6 +337,29 @@ class RemoteLink:
             return True
         orchestrator = self._orchestrator
         return bool(orchestrator is not None and orchestrator.running and not orchestrator.standby)
+
+    @property
+    def floor_free(self) -> bool:
+        """M11: nobody's conversation is in progress, so whichever room speaks
+        next may take the floor: JARVIS is in standby, nothing is queued, held,
+        in Whisper or playing."""
+        if self._connection is None:
+            return True
+        orchestrator = self._orchestrator
+        # `in_session` (the wake session, follow-ups included), not
+        # `conversation`: that one is also true on a brain that has not had
+        # its first session yet, when the floor is plainly free.
+        in_session = bool(getattr(orchestrator, "in_session", False))
+        return not (
+            in_session
+            or self._waiting
+            or not self._utterances.empty()
+            or self._pending is not None
+            or self._playing is not None
+            or self._holding
+            or self._transcribing
+            or self._speaking_now
+        )
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop | None = None) -> None:
         self._loop = loop or asyncio.get_running_loop()
@@ -692,6 +734,14 @@ class RemoteServer:
         # quietly disabling the thing that tells clients apart.
         self._trusted_networks = config.server.trusted_networks()
         self.sessions: dict[str, DeviceSession] = {}
+        #: M11: when the floor last changed hands (`_floor_for`), and the ids of
+        #: the lines said to a room that does not hold it
+        #: (device, when) it last took the floor by speaking (`_give_floor`)
+        self._floor_taken: tuple[str | None, float] = (None, float("-inf"))
+        self._aside_seq = 0
+        #: what was said to JARVIS lately: (device, words, when), to recognise
+        #: the same words arriving from a second room
+        self._said: deque = deque(maxlen=8)
         #: client key -> when it may try again, and how many times it has failed
         self._backoff: dict[str, float] = {}
         self._failures: dict[str, int] = {}
@@ -985,7 +1035,8 @@ class RemoteServer:
     def power_report(self, result: PowerFetch, day: str | None = None,
                      device_id: str | None = None) -> PowerFetch:
         """``result`` with the day's report added, from what the brain has."""
-        device_id = device_id or next(iter(self.sessions), None) or self._power_device()
+        session = self._session_for(POWER_TOOL)
+        device_id = device_id or (session.connection.device_id if session else None) or self._power_device()
         day = day or time.strftime("%Y-%m-%d")
         path = self._power_dir(device_id or "?") / f"{day}.csv"
         if not path.is_file():
@@ -1000,6 +1051,21 @@ class RemoteServer:
             text += "\n" + powerlog.stretches_report(stretches)
         return dataclasses.replace(result, report=text, spoken=powerlog.spoken(summary))
 
+    def _session_for(self, tool: str | None = None, device_id: str | None = None) -> DeviceSession | None:
+        """M11: which connected device a call is for. Named, that one; for a
+        tool, one that declared it (the floor holder first); otherwise the
+        floor holder, else any. Before M11 this was "the" connected edge."""
+        if device_id is not None:
+            return self.sessions.get(device_id)
+        holder = self.link.connected_device_id
+        sessions = sorted(self.sessions.values(), key=lambda s: s.connection.device_id != holder)
+        if tool is not None:
+            sessions = [
+                s for s in sessions
+                if tool in {t["name"] for t in self.tools.tools(s.connection.device_id)}
+            ] or sessions
+        return sessions[0] if sessions else None
+
     def _power_device(self) -> str | None:
         for device_id in self.tools.devices():
             if any(t["name"] == POWER_TOOL for t in self.tools.tools(device_id)):
@@ -1010,15 +1076,15 @@ class RemoteServer:
                               timeout_s: float = POWER_FETCH_TIMEOUT_S) -> PowerFetch:
         """Ask the edge for the power log it has and we lack (``have``: our
         size of each file), then wait for its ``done``."""
-        session = next(iter(self.sessions.values()), None)
-        if session is None or (device_id and session.connection.device_id != device_id):
+        session = self._session_for(POWER_TOOL, device_id)
+        if session is None:
             return self.power_report(PowerFetch("offline"), day, device_id)
         device_id = session.connection.device_id
         folder = self._power_dir(device_id)
         have = {p.name: p.stat().st_size for p in folder.glob("*.csv")} if folder.is_dir() else {}
         session.upload = asyncio.get_running_loop().create_future()
         try:
-            result = await self.call_tool(POWER_TOOL, {"have": have})
+            result = await self.call_tool(POWER_TOOL, {"have": have}, device_id=device_id)
             if result.status != "ok":
                 status = "failed" if result.status == "failed" else result.status
                 return self.power_report(PowerFetch(status), day, device_id)
@@ -1061,10 +1127,12 @@ class RemoteServer:
     # -- edge tools ----------------------------------------------------
 
     async def call_tool(
-        self, tool: str, args: dict, *, timeout_s: float = CALL_TIMEOUT_S
+        self, tool: str, args: dict, *, timeout_s: float = CALL_TIMEOUT_S,
+        device_id: str | None = None,
     ) -> ToolResult:
-        """Send ``call`` to the connected edge and wait for its ``result``."""
-        session = next(iter(self.sessions.values()), None)  # one edge per brain
+        """Send ``call`` to the edge that has ``tool`` (or ``device_id``) and
+        wait for its ``result``."""
+        session = self._session_for(tool, device_id)
         if session is None:
             return ToolResult("offline")
         device_id = session.connection.device_id
@@ -1102,11 +1170,16 @@ class RemoteServer:
     async def notify(self, text: str, device_id: str | None = None) -> str:
         """Show ``text`` on the edge: ``sent``, ``queued`` (it is away; it
         gets it when it connects), or ``unsupported`` (it has no ``notify``)."""
-        device_id = device_id or next(iter(self.sessions), None) or self._notify_device()
+        if device_id is None:
+            session = self._session_for(NOTIFY_TOOL)
+            declared = session is not None and NOTIFY_TOOL in {
+                t["name"] for t in self.tools.tools(session.connection.device_id)
+            }
+            device_id = (session.connection.device_id if declared else None) or self._notify_device()
         if device_id is None:
             return "unsupported"
         if device_id in self.sessions:
-            result = await self.call_tool(NOTIFY_TOOL, {"text": text})
+            result = await self.call_tool(NOTIFY_TOOL, {"text": text}, device_id=device_id)
             if result.status in ("ok", "failed"):
                 return "sent"
             if result.status == "unsupported":
@@ -1118,7 +1191,9 @@ class RemoteServer:
         """What was notified while the edge was away, oldest first."""
         queue = self.outbox.get(session.connection.device_id)
         while queue and self.sessions.get(session.connection.device_id) is session:
-            result = await self.call_tool(NOTIFY_TOOL, {"text": queue[0]})
+            result = await self.call_tool(
+                NOTIFY_TOOL, {"text": queue[0]}, device_id=session.connection.device_id
+            )
             if result.status not in ("ok", "failed"):
                 break  # gone again, or no notify: keep the rest
             queue.popleft()
@@ -1137,7 +1212,8 @@ class RemoteServer:
         ``force`` ("force update"): past ``refusal`` — a dev build, the same
         version, a newer one — and the event says ``force``, so the edge
         skips its own version checks too (not its battery or checksum)."""
-        session = next(iter(self.sessions.values()), None)  # one edge per brain
+        # The device that can flash itself (the watch), not the laptop.
+        session = next((s for s in self.sessions.values() if s.fw), None) or self._session_for()
         if session is None:
             return FirmwareUpdate("offline")
         device_id = session.connection.device_id
@@ -1215,15 +1291,12 @@ class RemoteServer:
         self._failures.pop(peer, None)
 
         device_id = msg["device_id"]
-        existing = self.link.connection
-        if existing is not None and existing.device_id != device_id:
-            # One edge per brain for now, and saying so is better than two
-            # rooms fighting over one conversation.
-            await ws.close(P.CLOSE.UNAUTHORIZED, "another device is connected")
-            return
+        # M11: any number of devices, one floor (`_floor_for`). The same
+        # device again is a reconnect: its old socket goes.
+        existing = self.sessions.get(device_id)
         if existing is not None:
             log.info("edge %s reconnected — replacing the old socket", device_id)
-            await existing.ws.close(P.CLOSE.SERVER_SHUTDOWN, "replaced")
+            await existing.connection.ws.close(P.CLOSE.SERVER_SHUTDOWN, "replaced")
 
         connection = EdgeConnection(ws, device_id)
         stored = self.modes.get(device_id)
@@ -1239,11 +1312,17 @@ class RemoteServer:
             if self.on_tools_changed is not None:
                 self.on_tools_changed(device_id)
         self.link.bind_loop()
-        self.link.connect(connection)
+        holder = self.link.connection
+        if holder is None or holder.device_id == device_id:
+            # Alone (the watch on its own, as before M11), or this device
+            # reconnecting: it has the floor. Otherwise the floor stays where it
+            # is until this room speaks.
+            self.link.connect(connection)
         session.task = asyncio.ensure_future(self._hold_loop(session))
         log.info("edge %s connected from %s (mode %s)", device_id, peer, session.mode)
         await connection.send(P.ready(session.mode, speech=False))
-        await connection.send(P.state(self.link.state, session.mode, connection.mic_on))
+        state = self.link.state if self._holds_floor(session) else "standby"
+        await connection.send(P.state(state, session.mode, connection.mic_on))
         image = self.firmware.offer(device_id, msg.get("fw"))
         if image is not None:
             log.info("edge %s runs %s; offering firmware %s", device_id, msg["fw"], image.version)
@@ -1262,11 +1341,14 @@ class RemoteServer:
         except Exception as exc:  # noqa: BLE001 — a dropped link is not an error
             log.info("edge %s disconnected: %s", device_id, type(exc).__name__)
         finally:
-            session.task.cancel()
-            try:
-                await session.task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
-                pass
+            for task in (session.task, session.waiting):
+                if task is None:
+                    continue
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
             session.window.clear()
             for future in session.calls.values():
                 if not future.done():
@@ -1290,24 +1372,35 @@ class RemoteServer:
             return
 
         kind = msg["type"]
+        # M11: what a room says about itself (talking, transcribing, stop,
+        # finished playing) touches the conversation only if the conversation
+        # is that room's. Another room's words in flight are its own business
+        # until they are admitted and it takes the floor (`_floor_for`).
+        mine = self._holds_floor(session)
         if kind == P.C2S.AUDIO:
             # Held open across the transcription: the user has stopped talking,
             # but their words are in flight and the listening window must not
             # lapse while Whisper has them.
-            self.link.begin_transcribe()
+            if mine:
+                self.link.begin_transcribe()
             try:
                 heard = await intake.receive(msg)
             finally:
-                self.link.end_transcribe()
+                if mine:
+                    self.link.end_transcribe()
             if heard is not None:
                 await self._admit(session, heard.text, woke=msg.get("woke") is True)
             return
         if kind == P.C2S.SPEAKING:
             session.window.speaking(msg["on"])
-            self.link.set_speaking(msg["on"])
+            if mine:
+                self.link.set_speaking(msg["on"])
             session.wake.set()
             return
         if kind == P.C2S.INTERRUPT:
+            if not self._holds_floor(session):
+                log.info("interrupt from %s ignored: not its conversation", connection.device_id)
+                return
             log.info("interrupt from %s", connection.device_id)
             session.window.clear()
             self.link.set_holding(False)
@@ -1337,6 +1430,8 @@ class RemoteServer:
             await connection.send(P.state(self.link.state, session.mode, connection.mic_on))
             return
         if action == P.CONTROL.PLAYBACK_DONE:
+            if not self._holds_floor(session):
+                return  # its "one moment", not the conversation's answer
             self.link.playback_done(str(args.get("id", "")))
             self.link.set_state("idle")
             await self._announce_pending_ota(session)
@@ -1372,8 +1467,11 @@ class RemoteServer:
             mode=session.mode,
             names=self.config.addressing.names,
             # The conversation window: the orchestrator is listening for a
-            # reply, or a fragment of this thought is already being held.
-            conversation=self.link.conversation or session.window.held,
+            # reply, or a fragment of this thought is already being held. Only
+            # this room's conversation counts (M11): another room's open
+            # window must not let this one skip the name.
+            conversation=(self._holds_floor(session) and self.link.conversation)
+            or session.window.held,
         )
         if woke and routed.kind == "dropped":
             log.info("woke on %s but not addressed (a false wake?): %r",
@@ -1395,6 +1493,12 @@ class RemoteServer:
             return
         if routed.kind != "jarvis":
             return
+
+        if not self._holds_floor(session):
+            if not await self._floor_for(session, text, woke=woke):
+                return
+            connection = session.connection
+        self._said.append((session.connection.device_id, _words(text), time.monotonic()))
 
         if routed.bare:
             # The name on its own. Nothing to hold and nothing to merge it
@@ -1429,6 +1533,94 @@ class RemoteServer:
         log.info("mode %s -> %s on %s", before, session.mode, connection.device_id)
 
     # -- the hold window -----------------------------------------------
+
+    # -- the floor (M11) ---------------------------------------------------
+
+    def _holds_floor(self, session: DeviceSession) -> bool:
+        return self.link.connection is session.connection
+
+    async def _floor_for(self, session: DeviceSession, text: str, *, woke: bool = False) -> bool:
+        """``session`` spoke to JARVIS without holding the floor. True if it has
+        it now; otherwise its words are dropped (an echo of another room) or
+        wait for the floor in the background."""
+        now = time.monotonic()
+        taker, taken_at = self._floor_taken
+        just_taken = (
+            taker is not None
+            and taker == self.link.connected_device_id
+            and taker != session.connection.device_id
+            and now - taken_at < ECHO_S
+        )
+        if self._echo(session, text, now) or just_taken:
+            # One "Hey Jarvis" heard in two rooms: the same words, or (Whisper
+            # being Whisper) nearly, from another room a moment after one
+            # took the floor by speaking.
+            log.info("%s: %r dropped, %s has the floor and spoke %.1f s ago (the same words?)",
+                     session.connection.device_id, text, self.link.connected_device_id,
+                     now - taken_at)
+            return False
+        if self.link.floor_free:
+            self._give_floor(session)
+            return True
+        if session.waiting is not None and not session.waiting.done():
+            session.waiting.cancel()  # the newer request replaces it
+        log.info("%s waits for the floor (%s has it): %r",
+                 session.connection.device_id, self.link.connected_device_id, text)
+        session.waiting = asyncio.ensure_future(self._wait_for_floor(session, text, woke, now))
+        return False
+
+    def _echo(self, session: DeviceSession, text: str, at: float) -> bool:
+        """Another room said these same words within ECHO_S of ``at``."""
+        words, me = _words(text), session.connection.device_id
+        return any(d != me and w == words and abs(t - at) <= ECHO_S for d, w, t in self._said)
+
+    def _give_floor(self, session: DeviceSession) -> None:
+        before = self.link.connected_device_id
+        self.link.connect(session.connection)
+        self._floor_taken = (session.connection.device_id, time.monotonic())
+        log.info("floor: %s -> %s", before, session.connection.device_id)
+
+    async def _wait_for_floor(self, session: DeviceSession, text: str, woke: bool,
+                              arrived: float) -> None:
+        """Wait for the floor, then take the turn. For the first ECHO_S it
+        says nothing: the same words may yet arrive from the room that holds
+        the floor (its copy was still in Whisper), and an echo is dropped
+        without a word. Only then: "One moment, sir."
+        """
+        said = False
+        while time.monotonic() - arrived < FLOOR_WAIT_S:
+            if self.sessions.get(session.connection.device_id) is not session:
+                return  # it went away
+            if self._echo(session, text, arrived):
+                log.info("%s: %r dropped, the room with the floor said it too",
+                         session.connection.device_id, text)
+                return
+            if self.link.floor_free:
+                self._give_floor(session)
+                await self._admit(session, text, woke=woke)
+                return
+            if not said and time.monotonic() - arrived >= ECHO_S:
+                await self._say_to(session, ONE_MOMENT)
+                said = True
+            await asyncio.sleep(0.2)
+        log.info("%s gave up waiting for the floor: %r", session.connection.device_id, text)
+
+    async def _say_to(self, session: DeviceSession, line: str) -> None:
+        """A line for a room that does not hold the floor: text, and speech if
+        it asked for speech and the voder is up. Not part of the conversation:
+        its playbackDone is ignored (`_control`)."""
+        connection = session.connection
+        await connection.send(P.text(line))
+        voder = self.link.voder
+        if not connection.speech_on or not getattr(voder, "available", False):
+            return
+        out = await asyncio.to_thread(voder.speak_or_none, line)
+        if out is not None:
+            pcm, rate = out
+            self._aside_seq += 1
+            await connection.send(
+                P.speech(f"a{self._aside_seq}", 0, line, P.encode_pcm(pcm), rate, True)
+            )
 
     async def _hold_loop(self, session: DeviceSession) -> None:
         """One timer per connection: wait exactly as long as the window says it

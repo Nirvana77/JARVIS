@@ -20,6 +20,14 @@ try:
     from dotenv import load_dotenv
 except ModuleNotFoundError:  # .env holds only secrets; M1 needs none
     def load_dotenv(*_a, **_k) -> bool:  # type: ignore[misc]
+        # Not silent: on the M11 laptop this made an edge with a perfectly
+        # good .env say "no JARVIS_EDGE_TOKEN in .env" (python-dotenv was
+        # missing from requirements-edge.txt).
+        if Path(".env").is_file():
+            logging.getLogger(__name__).warning(
+                "python-dotenv is not installed, so .env is NOT read "
+                "(pip install python-dotenv)"
+            )
         return False
 
 # Repo root = parent of this package directory. Paths in config.toml are

@@ -144,6 +144,18 @@ def test_an_edge_that_cannot_connect_says_so():
     assert "Connect call failed" in printed, "the reason, not just the fact"
 
 
+def test_the_edge_install_can_read_its_token():
+    """Found on the M11 laptop: requirements-edge.txt lacked python-dotenv, so
+    `.env` was silently not read and the edge said there was no token."""
+    from pathlib import Path
+
+    names = {
+        line.split("#")[0].strip().split(">")[0].split("=")[0].split("<")[0].strip().lower()
+        for line in (Path(__file__).parent.parent / "requirements-edge.txt").read_text().splitlines()
+    }
+    assert "python-dotenv" in names
+
+
 def test_the_brain_by_contrast_does_load_them():
     """The other half of the check: if `jarvis.app` stopped importing the
     models, this test passing would mean nothing."""
