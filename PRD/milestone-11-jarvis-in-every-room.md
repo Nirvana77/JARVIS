@@ -175,9 +175,11 @@ Dry-run on the real machines (CLAUDE.md step 4):
 
 ## Open questions for the owner
 
-1. **The laptop**: which OS (Fedora too?), its hostname, and how I reach it
-   to install the edge (SSH over the LAN or Twingate)? Is the internal mic
-   good enough, or is there a USB mic or speakerphone for the bench?
+1. **The laptop**: *answered 2026-12-13*: it runs **Fedora** (same setup as
+   the PC: PipeWire, `systemd --user`, the same install steps for both) and
+   **its internal mic is fine**, so there is no extra hardware. Still open:
+   its hostname, and how I reach it to install the edge (SSH over the LAN,
+   or Twingate).
 2. **The Fedora PC**: what mic does it have (webcam, headset, desk mic)? A
    headset only hears you while you wear it.
 3. Should the PC being in use count as "busy" (alerts wait), or only mean
