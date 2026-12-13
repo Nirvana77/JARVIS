@@ -434,9 +434,24 @@ What exists: the living-room laptop has a webcam (USB2.0 HD UVC WebCam,
 `/dev/video0`), and the edge service's user is in the `video` group (since
 2026-12-13). JARVIS does not use it yet: the edge handles sound only.
 
-1. **What should JARVIS do with a camera?** For example: notice you sitting
-   down at the workbench, answer "what am I holding?", see who is in the room,
-   or watch the bike. The answer decides everything below.
+1. ~~What should JARVIS do with a camera?~~ **Answered 2026-12-13:** *"Help
+   JARVIS understand. It has the ears, mouth and a brain; the camera is the
+   eyes."* So the camera is not a single feature (watch the bike, count
+   people). It is **a sense**, like the mic: what JARVIS sees becomes part of
+   what he knows about the room, and he uses it the way he uses what he
+   hears. What that means for the design:
+   - **Seeing feeds understanding, not a separate skill.** A turn can use what
+     is in view ("what am I holding?", "is that the right cable?"), and the
+     attention loop can use who is there and what they are doing (busy at the
+     bench, someone else in the room, nobody home) the way M9 uses presence.
+   - **Eyes like the ears:** on the edge that has them (the laptop's webcam
+     first), with the same rule as the wake word: what the camera sees stays on
+     the machine until there is a reason to look, and is processed on the k3s
+     workhorse, never in the cloud (question 4).
+   - **Two speeds**, the plan in "Later: cameras" below: a cheap, constant
+     "is someone there, roughly doing what" (person detection, a few frames a
+     second), and a vision model only when asked or on an event.
+   Questions 2 to 6 now decide the details.
 2. **Which cameras?** The laptop's webcam only, or also the home cameras
    (which ones, and can they give an RTSP stream, directly or through Home
    Assistant)?
@@ -464,10 +479,12 @@ What exists: the living-room laptop has a webcam (USB2.0 HD UVC WebCam,
 
 ### The living-room laptop and the other rooms (M11)
 
-10. **Does "Hey Jarvis" work from the sofa** at the corrected mic level (Internal
-    Mic Boost 0 dB, Capture 70%, saved; before, +30/+30 dB saturated even a
-    silent room)? Then: how many false wakes over an evening of TV? Change
-    `wake_threshold` (0.5) only on that evidence.
+10. ~~Does "Hey Jarvis" work from the sofa?~~ **Yes (2026-12-13):** the
+    owner said it from the sofa and from the far end of the room, and it
+    worked, at the corrected mic level (Internal Mic Boost 0 dB, Capture 70%,
+    saved; before, +30/+30 dB saturated even a silent room). Still open: how
+    many false wakes over an evening of TV? Change `wake_threshold` (0.5) only
+    on that evidence.
 11. **In the living room, who speaks when JARVIS speaks first:** the Nest
     (better sound, pauses the music; today's default) or the laptop? Answers to
     "Hey Jarvis" always come from the laptop.
