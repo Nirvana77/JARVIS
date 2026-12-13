@@ -76,11 +76,29 @@ def test_the_edge_can_be_built_and_torn_down_with_nothing_installed():
     assert imported == set()
 
 
+def test_an_edge_with_a_wake_word_configured_still_builds_without_the_model():
+    """M11: the wake word is optional (requirements-edge-wake.txt) and loaded
+    only by `run_edge`. Configuring it must not drag openWakeWord into the
+    import of the edge or the building of one: the plain edge stays as it was
+    on a Pi, and this is the only place the rule bends, behind the setting."""
+    imported = _imported_by(
+        "from dataclasses import replace\n"
+        "from jarvis.config import load_config\n"
+        "from jarvis.remote.edge import Edge\n"
+        "from jarvis.remote.wakegate import WakeGate\n"
+        "c = load_config()\n"
+        "edge = Edge(replace(c, edge=replace(c.edge, wake_word='hey_jarvis')))\n"
+        "assert edge.wake is None\n"
+    )
+    assert imported == set()
+
+
 def test_the_pieces_the_edge_shares_with_the_brain_stay_light():
     for module in (
         "jarvis.audio.segment",
         "jarvis.audio.player",
         "jarvis.remote.protocol",
+        "jarvis.remote.wakegate",
         "jarvis.config",
     ):
         assert _imported_by(f"import {module}") == set(), module

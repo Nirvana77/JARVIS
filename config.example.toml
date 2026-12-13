@@ -263,6 +263,18 @@ tls_ca = ""                     # a CA bundle, only for a self-signed brain cert
 reconnect_max_s = 30            # exponential backoff ceiling
 ptt_gpio = 0                    # push-to-talk button GPIO pin; 0 = no button
 
+# M11: "Hey Jarvis" on this machine (pip install -r requirements-edge-wake.txt).
+# Set, the mic stays open but NOTHING it hears is sent before the wake word:
+# no audio, not even "somebody is talking". After it, follow-ups go without it
+# for wake_follow_s after the wake word or after JARVIS's last answer; the room
+# talking does not keep that open, only JARVIS answering does.
+# "" = no wake word: every segment goes to the brain, which keeps only what
+# names "Jarvis" (the M3 behaviour, and the watch's).
+wake_word = ""                  # "hey_jarvis", or a path to an openWakeWord .onnx
+wake_threshold = 0.5            # 0..1; higher = fewer false wakes, more misses
+wake_follow_s = 8               # keep below the brain's [capture] follow_up_s (10)
+wake_earcon = true              # a short rising chime when it wakes
+
 # Mic and speaker, same knobs as [capture] / [tts] above.
 input_pipewire_node = ""
 output_pipewire_node = ""

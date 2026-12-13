@@ -9,7 +9,7 @@ room on the workbench … because it is always on."*
 
 | | Decision |
 |---|---|
-| First room | **The laptop, living room** (on the workbench, always on). Built and accepted there first. |
+| First room | **The laptop, living room** (on the workbench, always on). Built and accepted there first. It runs **Ubuntu 24.04.5** (not Fedora, as first assumed): hostname `kevins-Laptop`, Wi-Fi `wlo1`, 192.168.1.243. It reaches jarvis-lb on 30765 through the rp4 gateway (Twingate off at home, as designed). |
 | Second room | **The Fedora PC, the office.** |
 | "Open input" | The mic is **always open**: nobody presses anything, and the edge starts on boot. What it hears stays on the machine until **"Hey Jarvis"**, detected on the machine itself (part B). |
 | The work | **k3s does the heavy lifting**: transcription and speech run as pods (part A), the reasoner stays on the cluster's GPU Ollama. The laptop and the PC only run the edge: a mic, a speaker, a wake word. |
@@ -132,6 +132,57 @@ speaker, a socket, one device token each. Three things keep it from being
 - A guest in the living room can wake it. That is the cost of an open mic;
   the guarded actions (teaching, removal, permissions) already ask before
   doing anything.
+
+## Status
+
+**Laptop prepared (2026-12-13, by the Fedora session):** the repo on
+`develop`, the edge venv (numpy, sounddevice, websockets) and `libportaudio2`
+via apt. The `livingroom` token is in its `.env`, copied over SSH and never
+printed (the brain already knew that device id, so the brain needed no
+change). `[edge]` points at `ws://192.168.0.10:30765`. The lid is set to
+ignore (a logind drop-in, plus GNOME's `sleep-inactive-ac-type` set to
+`nothing`), and `module-echo-cancel` loads and unloads cleanly. **The mic
+level is hot**: about −9 dBFS steady with clipping peaks, with Capture and
+Internal Mic Boost both at +30 dB (maxed). Not changed yet; the owner listens
+first. Clipping hurts both the wake word and Whisper, so the boost probably
+comes down. Still to do with the owner there: the lid-closed recording and the
+sofa test. **The edge is installed but not running, and not enabled at boot**
+until part B is on the laptop.
+
+**Part B built** on branch `m11-wake`. What it does is in
+`jarvis/remote/wakegate.py`; the decisions made while building it:
+
+- **The wake word is not the address.** On Piper's alan voice, openWakeWord's
+  `hey_jarvis` scored 0.98–0.99 on the wake word, 0.01 on ordinary talk and
+  0.05 on "Jarvis" without "hey", but **0.82–0.88 on "Hey Travis, could you
+  pass me the remote?"**. So a woke segment still needs the name in its
+  transcript for the brain to act on it (the brain logs "woke … but not
+  addressed (a false wake?)"). The wake word decides what leaves the room;
+  the name decides what JARVIS does. A false wake costs one transcription.
+- **The room talking does not keep the gate open; only JARVIS answering
+  does.** The first end-to-end run used a 12 s window that every sent segment
+  restarted. Overheard talk then held the gate open, and the brain answered
+  it. Now the window is `wake_follow_s` = 8 s after the wake word or after
+  JARVIS's last answer, below the brain's own 10 s `follow_up_s`, so the
+  brain's `standby` decides when a conversation is over.
+- Before the wake word not even `speaking` is sent. A segment that closed up
+  to 1 s before the wake fired ("Hey Jarvis" said alone) is still sent.
+- The edge fails closed: a wake word it cannot load stops it with a message,
+  and never falls back to sending everything.
+- openWakeWord is optional (`requirements-edge-wake.txt`) and imported only
+  when `wake_word` is set (`tests/test_edge_imports.py` checks both).
+  onnxruntime runs single-threaded there (openWakeWord's `ncpu=1`), so no
+  thread pool.
+
+Verified: 31 new tests; the full suite at 1380 passed, 2 skipped. The
+end-to-end dry-run used the real `Edge`, the real model, the real segmenter
+and the real websocket, against a real `serve` with real Whisper (`base.en`,
+CPU); only the sound card was replaced, by Piper recordings played in real
+time. "Hey Jarvis, what time is it?" was answered 1.4 s after the speech
+ended. After `standby`, room talk sent nothing at all. "Hey Jarvis." alone,
+then a follow-up without it, was answered. The brain's threads were flat (68
+→ 68), and the edge ended with only its main and asyncio threads. Not yet: a
+real mic in the real room (the laptop), and an evening of TV for false wakes.
 
 ## Spike first (half a day, on the laptop)
 

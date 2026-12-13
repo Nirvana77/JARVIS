@@ -16,5 +16,8 @@ numpy>=2.5.3
 sounddevice>=0.5.6
 websockets>=17.1
 
+# M11: an on-device "Hey Jarvis" ([edge] wake_word) is a separate, optional
+# install, so this list stays what a Pi can carry: requirements-edge-wake.txt.
+
 # Only for a physical push-to-talk button on a Pi's GPIO ([edge] ptt_gpio):
 # gpiozero>=2.0
