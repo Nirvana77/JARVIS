@@ -172,7 +172,13 @@ def test_an_older_protocol_is_told_so_rather_than_failing_confusingly(tmp_path):
 # -- one edge per brain ----------------------------------------------------
 
 
-def test_a_second_device_is_refused_while_one_is_connected(tmp_path):
+def test_a_second_device_is_welcome_while_one_is_connected(tmp_path):
+    """This test used to say the opposite ("a second device is refused while
+    one is connected"), which was the M3 design: one edge per brain. M11 part
+    C (PRD/milestone-11-jarvis-in-every-room.md) changed the design on
+    purpose: every room stays connected and one holds the floor
+    (tests/test_rooms.py). A second device still needs its own valid token;
+    a wrong one is refused as before (the tests above)."""
     async def scenario():
         import websockets
 
@@ -187,8 +193,13 @@ def test_a_second_device_is_refused_while_one_is_connected(tmp_path):
             async with websockets.connect(brain.url) as ws:
                 await ws.send(json.dumps(P.hello(TOKEN, DEVICE)))
                 assert json.loads(await ws.recv())["type"] == "ready"
-                code = await _close_code(brain, P.hello("other", "kitchen"))
-                assert code == P.CLOSE.UNAUTHORIZED
+                async with websockets.connect(brain.url) as kitchen:
+                    await kitchen.send(json.dumps(P.hello("other", "kitchen")))
+                    assert json.loads(await kitchen.recv())["type"] == "ready"
+                async with websockets.connect(brain.url) as wrong:
+                    await wrong.send(json.dumps(P.hello("guess", "kitchen")))
+                    with pytest.raises(websockets.ConnectionClosed):
+                        await asyncio.wait_for(wrong.recv(), 3)
         finally:
             brain.ws_server.close()
             await brain.ws_server.wait_closed()

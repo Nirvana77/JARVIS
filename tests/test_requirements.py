@@ -100,10 +100,15 @@ def test_everything_the_tests_import_is_required():
 
 
 def test_the_edge_requirements_stay_tiny():
-    """The edge's whole promise is that it installs on a Raspberry Pi. Three
-    packages, and none of them a model runtime."""
+    """The edge's whole promise is that it installs on a Raspberry Pi. Four
+    packages, and none of them a model runtime.
+
+    This said three until M11: python-dotenv was missing, and the first real
+    edge install (the living-room laptop) could not read its token from .env.
+    The set was wrong about what the edge needs, not the edge about the set.
+    The wake word's openWakeWord stays out: it is requirements-edge-wake.txt."""
     required = _requirements(EDGE)
-    assert required == {"numpy", "sounddevice", "websockets"}, required
+    assert required == {"numpy", "sounddevice", "websockets", "python-dotenv"}, required
     for heavy in ("faster-whisper", "piper-tts", "fastembed", "openwakeword",
                   "scikit-learn", "anthropic", "onnxruntime", "torch"):
         assert heavy not in required
@@ -114,6 +119,7 @@ def test_the_edge_requirements_stay_tiny():
 _EDGE_FILES = (
     "jarvis/remote/edge.py",
     "jarvis/remote/protocol.py",
+    "jarvis/remote/wakegate.py",
     "jarvis/audio/segment.py",
     "jarvis/audio/player.py",
     "jarvis/audio/pipewire.py",
