@@ -177,7 +177,7 @@ asks cybernews for its CVE explanation (`/explain`, already built), "open it"
 sends the story link to the watch or the PC, and "mute that product" is
 cybernews's signed mute.
 
-### F. Home Assistant: presence and the Google Home speaker
+### E. Home Assistant: presence and the Google Home speaker
 
 Home Assistant runs on the rp4 (`192.168.1.169:8123`, Docker). It already
 knows the phone's WiFi SSID (the Companion app's Wi-Fi connection sensor). It
@@ -237,7 +237,7 @@ ask JARVIS …" needed Conversational Actions, which Google shut down in June
 Google Home is an **output** for JARVIS. You talk to him through the watch, the
 PC's mic or an edge, as now.
 
-### E. Reacting to the screen
+### F. Reacting to the screen
 
 A few reactions in this milestone, each with its own `[attention]` switch and
 cooldown, because more of them is how this gets switched off:
@@ -300,7 +300,7 @@ a fake cybernews feed with one critical story that hits a server:
 1. **Which PC is watched**, kevin-ai or the Fedora desktop, and is it GNOME on
    Wayland? (Part 0 checks this, but the answer decides how much the setup asks
    of him.)
-2. **How the brain reaches Home Assistant** (part F): a port forward on the
+2. **How the brain reaches Home Assistant** (part E): a port forward on the
    Archer, Tailscale, or a tunnel? And make an HA long-lived token for JARVIS.
 3. **The CPU server**: its node name, and does it join k3s as a worker (so the
    observer gets a `nodeSelector`) or run plain services?
