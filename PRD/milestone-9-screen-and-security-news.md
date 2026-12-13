@@ -5,12 +5,16 @@ power on the k3s. Can we use it, with JARVIS at the helm, to create an
 interactive way for JARVIS to see what I'm doing and react?"* Then: *"Screen
 first, react to cybernews that is important and that can affect the day to day
 and my k3s + AI PC security. Let's start there, but I would like to have
-JARVIS connected to my cameras. That can wait."*
+JARVIS connected to my cameras. That can wait."* And during planning: *"Could
+we connect him to my Google Home? And only speak when the WiFi in my Home
+Assistant sees my phone? I would like to connect him to both if possible."*
 
 | Question | Answer |
 |---|---|
 | See what? | **The screen first.** Cameras come in a later milestone (see the end of this plan). |
 | React to what? | **Security news that affects the owner's own machines**: the k3s cluster (nodes, apps, the ESXi host) and the AI PC (`kevin-ai`), plus news big enough to matter day to day. |
+| Where does he speak? | **Through Google Home too**: the Living Room Nest Mini, by way of Home Assistant. |
+| When may he speak? | **Only when the phone is on the home WiFi**, as Home Assistant sees it. |
 | Who judges the news? | **cybernews does**, and it already does this. JARVIS does not read RSS or rank stories again. |
 
 ## Where things stand today (2026-12-13)
@@ -173,6 +177,66 @@ asks cybernews for its CVE explanation (`/explain`, already built), "open it"
 sends the story link to the watch or the PC, and "mute that product" is
 cybernews's signed mute.
 
+### F. Home Assistant: presence and the Google Home speaker
+
+Home Assistant runs on the rp4 (`192.168.1.169:8123`, Docker). It already
+knows the phone's WiFi SSID (the Companion app's Wi-Fi connection sensor). It
+also drives the Nest Mini "Living Room speaker"
+(`media_player.living_room_speaker_2`, through Music Assistant).
+
+**The network comes first.** On 2026-12-13 `kevin-ai` (192.168.0.10) **could
+not reach** `192.168.1.169:8123` (timeout). The house WiFi (192.168.1.x,
+behind the Archer AX1500) can reach the cluster LAN (the laptop reaches
+192.168.0.100), but not the other way round. So:
+
+- **Presence: HA pushes it to JARVIS.** This direction already works. An HA
+  automation on the phone's WiFi sensor sends a `rest_command` to a new brain
+  endpoint, `POST /presence`, with a token, beside `_http_notify`. That is an
+  event and not a poll, so it is instant. JARVIS also asks for the state at
+  startup when it can (below), and otherwise assumes "away" until told.
+- **Speaking: JARVIS must call HA.** That needs one of these:
+  1. a **port forward on the Archer**, 8123 from its WAN side (the 0.x LAN) to
+     the rp4. This is reachable only from the 0.x LAN, not from the internet,
+     since the Archer's WAN is the home LAN. Recommended: it is one setting;
+  2. Tailscale on the rp4 and on the brain (`sdwan0` on kevin-ai suggests an
+     overlay is already there);
+  3. a Cloudflare tunnel for HA with an Access service token. This is the
+     heaviest option, and it puts HA on the internet.
+
+**The presence gate** (`[home] presence = "wifi"`):
+
+- "Home" means the phone's SSID starts with `[home] ssid_prefix` (`Navanda`),
+  which is what the owner asked for. GPS is not used, because
+  `binary_sensor.kevin_home` (GPS **or** WiFi) is too loose to decide when to
+  speak. A phone in deep sleep sometimes drops WiFi, so "away" counts only
+  after `away_grace_s` (120, the same 2 minutes `kevin_home` already uses).
+- **Away**: nothing is spoken anywhere. A critical story that hits a server
+  still goes to the **watch and ntfy** (cybernews pushes it anyway), and
+  JARVIS keeps it for a **"welcome back" line** when the phone returns. The
+  Welcome home automation's playlist then ducks for it.
+- **Home**: the part D table applies.
+
+**Speaking through Google Home.** JARVIS keeps **its own voice**. It renders
+the line with Piper (the voder service) into a short-lived WAV under a signed
+URL on the brain, then asks HA to play it on the Nest Mini with Music
+Assistant's `play_announcement`. That pauses the music, plays the line and
+resumes. Plain `media_player.play_media` would stop the playlist. Where it speaks
+is `[home] speak_on` (`watch`, `nest`, `pc`), with a per-severity choice, for
+example critical on all, high on the Nest and the PC only. Sleep time (00:10
+Sun to Thu in HA) counts as quiet hours.
+
+**Controlling the house.** The same HA link gives a `home` builtin skill:
+"turn off the bedroom light", "start the vacuum", "is anyone home". It works through
+HA's REST API (`/api/services/...`, `/api/states/...`) with a **long-lived
+access token in `.env`** (`HA_TOKEN`, never in `config.toml`). It may call only
+the entities listed in `[home] allowed_entities`.
+
+**What is not possible: talking to JARVIS *through* Google Home.** "Hey Google,
+ask JARVIS …" needed Conversational Actions, which Google shut down in June
+2023. HA's Google Assistant integration exposes devices, not a conversation.
+Google Home is an **output** for JARVIS. You talk to him through the watch, the
+PC's mic or an edge, as now.
+
 ### E. Reacting to the screen
 
 A few reactions in this milestone, each with its own `[attention]` switch and
@@ -207,6 +271,13 @@ cybernews:
 - **Privacy**: an excluded app sends neither title nor frame; paused or locked
   sends nothing; no frame reaches the disk or the log (assert on the tmp dir
   and caplog); the agent's import graph stays light.
+- **Presence**: away means nothing spoken anywhere and the story kept; back
+  home gives one welcome-back line; a WiFi drop shorter than `away_grace_s`
+  changes nothing; `/presence` refuses a bad token.
+- **Google Home**: an announcement becomes one `play_announcement` call with a
+  signed WAV URL that expires; HA unreachable falls back to the watch; the
+  `home` skill refuses an entity not in `allowed_entities`; `HA_TOKEN` never
+  appears in a log or in the sandbox env.
 - **Wording**: every announcement names the hit servers and the severity, and
   passes `voice.py`'s content check.
 - **Threads**: the attention task, the agent's sender and the observer's
@@ -219,6 +290,8 @@ a fake cybernews feed with one critical story that hits a server:
 
 - typing in VS Code: held; going idle: spoken within one interval;
 - in a call: watch only; after the call: spoken;
+- phone's WiFi off: silent; back on: the welcome-back line on the Nest Mini,
+  and the music resumes after it;
 - "explain it" gives cybernews's explanation; "not now" defers it;
 - thread counts on the brain stay flat across announcements.
 
@@ -227,8 +300,8 @@ a fake cybernews feed with one critical story that hits a server:
 1. **Which PC is watched**, kevin-ai or the Fedora desktop, and is it GNOME on
    Wayland? (Part 0 checks this, but the answer decides how much the setup asks
    of him.)
-2. **Where JARVIS speaks** an interruption: the watch only, or a speaker in the
-   room too (the PC's speakers, the Nest Mini via Home Assistant)?
+2. **How the brain reaches Home Assistant** (part F): a port forward on the
+   Archer, Tailscale, or a tunnel? And make an HA long-lived token for JARVIS.
 3. **The CPU server**: its node name, and does it join k3s as a worker (so the
    observer gets a `nodeSelector`) or run plain services?
 4. Should the inventory grow **versions** (k3s 1.x.y, kernel, NVIDIA driver)?
