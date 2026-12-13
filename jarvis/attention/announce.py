@@ -38,6 +38,11 @@ def wav_bytes(pcm, rate: int) -> bytes:
 
 
 class Announcer:
+    #: Home Assistant answers play_announcement only once the line has played
+    #: (music paused, line said, music resumed); the 8 s default call timeout
+    #: turned every announcement into a "failure" (2026-12-13)
+    PLAY_TIMEOUT_S = 90.0
+
     def __init__(self, *, ha=None, voder=None, audio_dir: Path, public_url: str = "",
                  speaker_entity: str = "", volume: int = 60, notify=None) -> None:
         self.ha = ha
@@ -80,7 +85,7 @@ class Announcer:
             "entity_id": self.speaker_entity,
             "url": f"{self.public_url}/announce/{name}",
             "announce_volume": self.volume,
-        })
+        }, timeout_s=self.PLAY_TIMEOUT_S)
 
     async def say(self, text: str, *, watch: bool = False) -> list[str]:
         """Where it was said: "nest", "watch", both, or neither."""

@@ -78,7 +78,8 @@ class Clock:
 
 
 class FakeHA:
-    """Home Assistant: entity states to read, service calls recorded."""
+    """Home Assistant: entity states to read, service calls recorded (with
+    the timeout each was given)."""
 
     def __init__(self, **states):
         self.states = {
@@ -95,10 +96,11 @@ class FakeHA:
             return None
         return self.states.get(entity)
 
-    def call(self, domain, service, data):
+    def call(self, domain, service, data, timeout_s=None):
         if self.fail:
             raise ConnectionError("HA is down")
         self.calls.append((domain, service, data))
+        self.timeouts = getattr(self, "timeouts", []) + [timeout_s]
 
 
 class FakeSpeaker:
@@ -626,6 +628,18 @@ def test_an_announcement_is_one_play_announcement_with_a_fresh_wav_url(tmp_path)
     name = data["url"].rsplit("/", 1)[1]
     assert (tmp_path / name).read_bytes()[:4] == b"RIFF"
     assert notified == ["Sir, worker-2 is not ready."]
+
+
+def test_the_announcement_waits_for_the_speaker_to_finish(tmp_path):
+    """Found on the first real announcement (2026-12-13): Home Assistant
+    answers play_announcement only once the line has played. With the 8 s
+    default the call timed out, a line that did play counted as failed, and it
+    went to the watch as well."""
+    ha = FakeHA()
+    ann = Announcer(ha=ha, voder=FakeVoder(), audio_dir=tmp_path, public_url="http://b",
+                    speaker_entity="media_player.x", volume=60)
+    run(ann.say("Sir, a test.", watch=False))
+    assert ha.timeouts == [Announcer.PLAY_TIMEOUT_S] and Announcer.PLAY_TIMEOUT_S >= 60
 
 
 def test_home_assistant_down_falls_back_to_the_watch(tmp_path):
