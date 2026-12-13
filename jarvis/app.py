@@ -282,8 +282,14 @@ def build_text_orchestrator(config: Config, lines: list[str] | None = None) -> O
 
     memory = Memory.from_config(config)
     knowledge = build_knowledge(config)
+    # M9: the attention state, for its skills ("any alerts?", "be quiet for an
+    # hour"). Only `serve` runs the loop and the hooks; here the skills read and
+    # steer the same shared data/attention/ state.
+    from jarvis.attention import build_attention
+
+    attention, _hooks = build_attention(config)
     registry = _discover(
-        config, reasoner, say=tts.say, memory=memory, knowledge=knowledge
+        config, reasoner, say=tts.say, memory=memory, knowledge=knowledge, attention=attention
     )
     ensure_nlu(config, registry)
     nlu = load_classifier(config)
@@ -326,7 +332,7 @@ def build_text_orchestrator(config: Config, lines: list[str] | None = None) -> O
 
 # -- M3: the brain, with the audio layer out on an edge device -------------
 
-def build_server_orchestrator(config: Config, link, edges=None) -> Orchestrator:
+def build_server_orchestrator(config: Config, link, edges=None, attention=None) -> Orchestrator:
     """Same wiring as `build_orchestrator`, with `link` (a `RemoteLink`) in
     place of wake/mic/STT/TTS — the segments are transcribed by
     `jarvis-whisper` and spoken by `jarvis-voder`, both out of process, so
@@ -343,7 +349,7 @@ def build_server_orchestrator(config: Config, link, edges=None) -> Orchestrator:
     knowledge = build_knowledge(config)
     registry = _discover(
         config, reasoner, say=link.say, edges=edges,
-        memory=memory, knowledge=knowledge,
+        memory=memory, knowledge=knowledge, attention=attention,
     )
     print("· NLU model", flush=True)
     ensure_nlu(config, registry)
@@ -427,7 +433,27 @@ def run_server_mode(config: Config) -> int:
         lambda: link.voder.health(),
         lambda h: f"{h.get('voice')} at {h.get('sample_rate')} Hz",
     )
-    orchestrator = build_server_orchestrator(config, link, edges=server.edges)
+    # M9: JARVIS speaks first — alerts and security news, while you are home.
+    # Built before the orchestrator (its skills get it as ctx.attention); it
+    # asks the orchestrator whether a conversation is going on, so late-bound.
+    from jarvis.attention import build_attention
+
+    built: list[Orchestrator] = []
+    attention, hooks = build_attention(
+        config, voder=link.voder, notify=server.notify,
+        busy=lambda: bool(built) and built[0].in_session,
+    )
+    orchestrator = build_server_orchestrator(config, link, edges=server.edges, attention=attention)
+    built.append(orchestrator)
+    if attention is not None:
+        orchestrator.session_listeners.append(attention.session_ended)
+        print(
+            f"· attention: hooks :{config.attention.hooks_port} · "
+            f"home: {'Home Assistant' if attention.home else 'unknown (no [home] url / HA_TOKEN)'} · "
+            f"speaker: {config.home.speaker or 'watch only'} · "
+            f"news: {'cybernews' if attention.feed else 'off'}",
+            flush=True,
+        )
     # An edge with new tools (new firmware): learn them in the background; the
     # new model lands at the next safe point, as a learned skill's does.
     server.on_tools_changed = lambda _device: asyncio.ensure_future(orchestrator.refresh_skills())
@@ -438,6 +464,13 @@ def run_server_mode(config: Config) -> int:
         # Keeps them up while the brain runs: a model that falls over
         # mid-conversation comes back by itself.
         watchdog = asyncio.ensure_future(supervisor.watch())
+        attending = None
+        if attention is not None:
+            try:
+                await hooks.start()
+            except OSError as exc:  # the port is taken: no alerts in, the rest still works
+                print(f"  ! attention hooks: {exc}", flush=True)
+            attending = asyncio.ensure_future(attention.run())
         scheme = "wss" if config.server.tls_enabled else "ws"
         print(
             f"JARVIS brain ready — {scheme}://{config.server.host}:{config.server.port}, "
@@ -453,6 +486,13 @@ def run_server_mode(config: Config) -> int:
                 await watchdog
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
+            if attending is not None:
+                attending.cancel()
+                try:
+                    await attending
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
+                await hooks.stop()
             ws.close()
             await ws.wait_closed()
 

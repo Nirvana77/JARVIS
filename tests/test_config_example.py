@@ -36,6 +36,8 @@ _SECTIONS = {
     "voder": "voder",
     "addressing": "addressing",
     "edge": "edge",
+    "attention": "attention",
+    "home": "home",
 }
 
 
@@ -83,7 +85,9 @@ def test_it_documents_every_setting_there_is(raw):
     # A few are deliberately undocumented: internal ceilings nobody should be
     # tuning from a config file.
     allowed = {"[server] max_size", "[server] ping_interval_s", "[server] hello_timeout_s",
-               "[edge] segment", "[whisper] timeout_s", "[voder] timeout_s"}
+               "[edge] segment", "[whisper] timeout_s", "[voder] timeout_s",
+               # derived from where the brain runs (the pod or not), not a setting
+               "[attention] lease_priority"}
     assert not (set(missing) - allowed), sorted(set(missing) - allowed)
 
 

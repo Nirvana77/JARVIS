@@ -226,6 +226,35 @@ hold_ms = 1000
 # `python -m jarvis edge`. Needs only numpy, sounddevice and websockets — no
 # models, no ONNX. Everything above this line is ignored on an edge box.
 
+# --- M9: JARVIS speaks first (PRD/milestone-9-screen-and-security-news.md) ---
+# Alerts from the alarm-stack and stories from cybernews, said aloud when they
+# matter and only while you are home. Off unless enabled; `python -m jarvis serve` only.
+# Secrets in .env: HA_TOKEN (a Home Assistant long-lived token) and
+# JARVIS_HOOK_TOKEN (what Alertmanager sends as its bearer token).
+[attention]
+enabled = false
+hooks_host = "0.0.0.0"       # POST /alerts (Alertmanager), GET /announce/<id>.wav (the speaker)
+hooks_port = 8766            # its own port: the brain's 8765 speaks only WebSocket
+public_url = ""              # how Music Assistant reaches hooks_port, e.g. http://192.168.0.10:30766
+news_url = ""                # cybernews's LAN address, e.g. http://192.168.0.101:30886; "" = no news
+news_interval_s = 120
+max_hold_min = 30            # a held item is said at the next break, or after this at the latest
+max_interrupts_per_hour = 2  # urgent interruptions an hour; the motorcycle alarm is never capped
+quiet_start = "23:00"        # in [general] timezone: only the motorcycle alarm in between
+quiet_end = "07:00"
+welcome_delay_s = 60         # after the phone joins the home WiFi, before "while you were out"
+
+[home]                       # Home Assistant: who is home, when to speak, where
+url = ""                     # e.g. http://192.168.1.169:8123; "" = nobody is known to be home
+presence_entity = "sensor.samsung_galaxy_fold_7_wi_fi_connection"   # the phone's SSID
+ssid_prefix = "Navanda"      # home = the SSID starts with this (not GPS)
+away_grace_s = 120           # a WiFi drop shorter than this changes nothing
+dnd_entity = "sensor.samsung_galaxy_fold_7_do_not_disturb_sensor"   # not "off" = only the bike
+media_players = []           # playing -> stopped on one of these is a good moment to speak
+speaker = ""                 # Music Assistant player for play_announcement; "" = the watch only
+announce_volume = 60
+poll_s = 10
+
 [edge]
 server_url = "wss://jarvis.example.com"   # port 443 through a tunnel; ws://host:8765 on a LAN
 device_id = "livingroom"        # must match a name in JARVIS_EDGE_TOKENS on the brain;

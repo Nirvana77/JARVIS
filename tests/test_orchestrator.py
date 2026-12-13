@@ -559,3 +559,31 @@ def test_goodbye_tells_the_speaker_before_saying_standby(orch):
     asyncio.run(orch.handle("goodbye", "go to sleep"))
     spoken = orch._persona.spoken
     assert spoken.index("<entering-standby>") < spoken.index("<standby>")
+
+
+# -- M9: the end of a conversation is a good moment ----------------------------
+
+def test_the_end_of_a_session_is_told_to_the_session_listeners(orch):
+    """The attention loop says a held alert "at the next break"; before the
+    screen agent exists, the end of a conversation with JARVIS is one."""
+    ended = []
+    orch.session_listeners.append(lambda: ended.append(orch.standby))
+    orch.mic = FakeMic(script=[True, False])
+    asyncio.run(orch.run())
+    assert ended == [True]           # once, after the session, back in standby
+
+
+def test_a_listener_that_raises_does_not_stop_jarvis(orch):
+    def boom():
+        raise RuntimeError("listener broke")
+
+    orch.session_listeners.append(boom)
+    orch.mic = FakeMic(script=[True, False])
+    asyncio.run(orch.run())
+    assert orch.registry.calls == [("search", {"query": "black holes"})]
+
+
+def test_in_session_says_whether_a_conversation_is_going_on(orch):
+    assert orch.in_session is False
+    orch._in_session = True
+    assert orch.in_session is True
