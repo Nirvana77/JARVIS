@@ -233,6 +233,12 @@ was `PC` = 192.168.1.115, which is why HA timed out.
   route). Verify it with a **real request** from both, `curl -H "Authorization:
   Bearer …" http://192.168.1.169:8123/api/` → `{"message":"API running."}`,
   not a port probe: the Twingate client accepts TCP on any port locally.
+  **Verified 2026-12-13**: from the kevin-ai host and from the `jarvis-brain`
+  pod, `/api/` with no token answers **401**, so HA is reachable on both paths
+  and only the token is missing. It first hung, because the rp4's connector
+  (`twingate-rp4`) is a Docker container on the bridge (172.17.0.3), so UFW saw
+  it arrive on `docker0` and dropped it. The fix, on the rp4:
+  `ufw allow in on docker0 from 172.17.0.0/16 to any port 8123 proto tcp`.
 - **Presence: HA pushes it to JARVIS.** An HA automation on the phone's WiFi
   sensor sends a `rest_command` to a new brain endpoint, `POST /presence`, with
   a token, beside `_http_notify`. That is an event and not a poll, so it is
