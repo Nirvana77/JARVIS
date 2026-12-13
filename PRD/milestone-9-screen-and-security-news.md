@@ -420,6 +420,73 @@ a fake cybernews feed with one critical story that hits a server:
    Then "affects your servers" can become "affects your version". That is a
    cybernews change, and a natural follow-up.
 
+## Things to ask when starting this project
+
+Collected on 2026-12-13, when the owner asked for them to be gathered here:
+every question still open across M9 (the screen, the cameras), M10 (the
+Voice PE) and M11 (JARVIS in every room). Ask these before the work they
+belong to starts. What is already known is stated with each question, so
+nobody asks it twice.
+
+### The cameras (the next vision milestone)
+
+What exists: the living-room laptop has a webcam (USB2.0 HD UVC WebCam,
+`/dev/video0`), and the edge service's user is in the `video` group (since
+2026-12-13). JARVIS does not use it yet: the edge handles sound only.
+
+1. **What should JARVIS do with a camera?** For example: notice you sitting
+   down at the workbench, answer "what am I holding?", see who is in the room,
+   or watch the bike. The answer decides everything below.
+2. **Which cameras?** The laptop's webcam only, or also the home cameras
+   (which ones, and can they give an RTSP stream, directly or through Home
+   Assistant)?
+3. **When does he look?** All the time (person detection only, a few frames a
+   second), only on an event (a door, the bike alarm, presence), or only when
+   asked ("Jarvis, look at this")?
+4. **Where are images processed, and kept?** The plan is the k3s CPU
+   workhorse, never a cloud service, and no frames kept. Confirm, or say how
+   long an event clip may be kept.
+5. **Privacy:** guests in the room; rooms and times he never looks; a spoken
+   "stop looking"; does the webcam's light have to be on whenever he looks?
+6. **The bike:** should a camera confirm the motorcycle alarm (a picture to
+   the watch, "someone is at the bike") before or with the announcement?
+
+### The screen (M9 stage 2, the desktop agent)
+
+7. **Which PC is watched?** The plan named kevin-ai or the Fedora desktop. The
+   Fedora PC is going offline (2026-12-13), so: kevin-ai, the laptop, or
+   both? On GNOME/Wayland, part 0's spike decides how much setup it needs.
+8. **The CPU server:** its node name, and does it join k3s as a worker (so the
+   observer and the speech pods get a `nodeSelector`) or run plain services?
+   Until it exists, the work runs on kevin-ai's node, never on k3s-master.
+9. Should the cybernews inventory grow **versions** (k3s, kernel, NVIDIA
+   driver), so "affects your servers" can become "affects your version"?
+
+### The living-room laptop and the other rooms (M11)
+
+10. **Does "Hey Jarvis" work from the sofa** at the corrected mic level (Internal
+    Mic Boost 0 dB, Capture 70%, saved; before, +30/+30 dB saturated even a
+    silent room)? Then: how many false wakes over an evening of TV? Change
+    `wake_threshold` (0.5) only on that evidence.
+11. **In the living room, who speaks when JARVIS speaks first:** the Nest
+    (better sound, pauses the music; today's default) or the laptop? Answers to
+    "Hey Jarvis" always come from the laptop.
+12. **The office:** the Fedora PC was the planned second room and is going
+    offline. Is there an office edge at all, on which machine, with which
+    mic (a headset only hears its wearer)?
+13. When a PC is in use, should alerts wait until you stop ("busy"), or should
+    it only mean "the owner is in that room"? The default is the second,
+    or nothing would be said during working hours.
+14. Part A, speech on the k3s workhorse (whisper and voder as pods): start it
+    now on kevin-ai's node, or wait for the CPU server?
+
+### The Voice PE (M10, plan on branch `m10-plan`, not merged)
+
+15. **Buy one?** About €60. If the laptop covers the living room, is a Voice PE
+    still wanted, and for which room?
+16. Answers on the Voice PE's own speaker and announcements on both (the
+    recommendation), or something else?
+
 ## Later: cameras (a separate milestone, not this one)
 
 What this milestone leaves ready for it: the observer service is where camera
