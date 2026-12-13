@@ -158,11 +158,29 @@ explained:
 |---|---|---|
 | critical **and** hits a server (or ⭐ important) | anything except in a call | **Speaks now**, one line, and pushes it to the watch. |
 | critical and hits a server | in a call / fullscreen | Watch notify now, speaks when the call ends. |
-| high and hits a server | focused | Holds it until the **next break**: idle > 60 s, an app switch after a long focus, or the screen unlocked. |
+| high and hits a server | focused | Holds it until the **next break** (below). |
 | high and hits a server | idle / at a break | Speaks. |
 | critical, no server hit ("day to day": a browser 0-day, a big breach) | any | Next break, one line. |
 | anything else | — | Never spoken. It goes in the **digest** ("any security news?" and the morning brief). |
 | muted, or already read in cybernews | — | Never. |
+
+**What "the next break" is.** A held item is said at the first of these:
+
+| Signal | Source | Available |
+|---|---|---|
+| The PC has had no keyboard or mouse input for `break_idle_s` (60) | desktop agent | screen stage |
+| An app switch after `focus_min` (25) in one app | desktop agent | screen stage |
+| The screen is unlocked, or a call or fullscreen app ends | desktop agent | screen stage |
+| A conversation with JARVIS just ended (the follow-up window closed) | the brain itself | stage 1 |
+| Media stopped: the TV or the Nest Mini went from playing to idle or paused | Home Assistant | stage 1 |
+| The phone's do-not-disturb turned off | HA, `sensor.samsung_galaxy_fold_7_do_not_disturb_sensor` | stage 1 |
+| **The longest wait**: `max_hold_min` (30) has passed | a timer | always |
+
+**Before the screen agent exists** (stage 1), JARVIS cannot see focus, so
+it treats the owner as focused. It uses the stage-1 signals, and the timer
+guarantees that nothing waits longer than `max_hold_min`. The screen agent
+only makes the moment better chosen. While the phone's do-not-disturb is
+on, only the motorcycle alarm is spoken, and the rest waits.
 
 Bounds: at most `max_interrupts_per_hour` (2) spoken interruptions, and nothing
 spoken during `[attention] quiet_hours` (it reuses the shape of cybernews's
@@ -200,7 +218,10 @@ behind the Archer AX1500) can reach the cluster LAN (the laptop reaches
 - **Speaking: JARVIS must call HA.** That needs one of these:
   1. a **port forward on the Archer**, 8123 from its WAN side (the 0.x LAN) to
      the rp4. This is reachable only from the 0.x LAN, not from the internet,
-     since the Archer's WAN is the home LAN. Recommended: it is one setting;
+     since the Archer's WAN is the home LAN. **Chosen by the owner
+     (2026-12-13).** It needs a DHCP reservation for the rp4, so the forward
+     does not go stale. The brain's `[home] url` is
+     `http://<archer-wan-ip>:8123`;
   2. Tailscale on the rp4 and on the brain (`sdwan0` on kevin-ai suggests an
      overlay is already there);
   3. a Cloudflare tunnel for HA with an Access service token. This is the
@@ -275,7 +296,7 @@ alarm-stack repo, which deploys on push through its CI.
 
 | Severity | At home | Examples |
 |---|---|---|
-| `critical`, motorcycle (`source="swetrack"`) | **Immediately**, on the Nest Mini and the watch, **even in a call or fullscreen**, outside the per-hour cap. A possible theft is the one thing worth interrupting anything for. | MotorcyclePowerCut, UnexpectedMotion, GeofenceBreach |
+| `critical`, motorcycle (`source="swetrack"`) | **Immediately**, on the Nest Mini and the watch, **even in a call or fullscreen**, outside the per-hour cap. A possible theft is the one thing worth interrupting anything for. The owner confirmed this on 2026-12-13, including when he is working on the bike himself. | MotorcyclePowerCut, UnexpectedMotion, GeofenceBreach |
 | `critical` / `urgent`, other | Now, except in a call (then the watch, then spoken after the call). | NodeNotReady, OllamaDown, NASVolumeDegraded, ScrapeTargetDown |
 | `high` | At the next break. | MediaServiceDown, ForgejoDown, NodeDiskSpaceHigh |
 | `warning` | Never spoken. It goes in the digest: "anything wrong?", "status report". | Ota*, MotorcycleLowBattery |
@@ -370,8 +391,9 @@ a fake cybernews feed with one critical story that hits a server:
 1. **Which PC is watched**, kevin-ai or the Fedora desktop, and is it GNOME on
    Wayland? (Part 0 checks this, but the answer decides how much the setup asks
    of him.)
-2. **How the brain reaches Home Assistant** (part E): a port forward on the
-   Archer, Tailscale, or a tunnel? And make an HA long-lived token for JARVIS.
+2. ~~How the brain reaches Home Assistant~~: **a port forward on the Archer**
+   (decided 2026-12-13). Still needed: the forward itself, the Archer's WAN IP
+   and an HA long-lived token for JARVIS.
 3. **The CPU server**: its node name, and does it join k3s as a worker (so the
    observer gets a `nodeSelector`) or run plain services?
 4. Should the inventory grow **versions** (k3s 1.x.y, kernel, NVIDIA driver)?
