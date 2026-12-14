@@ -387,15 +387,32 @@ but JARVIS says "One moment, sir" first.
 
 ### Thinking aloud (2026-12-14, the owner's idea)
 
-"Make Jarvis speak a middle message in between thoughts, like how people
-speak while thinking": the response is instant, the meaning takes the time
-it takes. If nothing has been said `[persona] filler_after_s` (1.5 s) into
-a turn, JARVIS says a short line in the persona's voice (`thinking`: "One
-moment, sir.") and the work goes on. If it is still going at
-`still_after_s` (6 s), it says one more (`still_thinking`: "Nearly there,
-sir."). The answer waits for a filler to finish; they never overlap (one
-speech lock). A filler is not part of what the turn said, so it is not in
-memory or the interaction log. Quick turns get none.
+The owner: asked "what is next in my calendar", JARVIS should say at once
+what it understood and what it is doing ("Your next appointment, sir. Let
+me look at the calendar."), work meanwhile, and keep talking until the
+answer is ready, "so that the user doesn't think he didn't answer because he
+didn't know".
 
-Dry run, the clock skill slowed to 7 s: "One moment, sir." at 1.5 s,
-"Nearly there, sir." at 6.2 s, the time at 7.0 s.
+- The work starts with the turn. If no answer is out `[persona]
+  ack_after_s` (0.4 s) in, JARVIS says an **opening line**. The local
+  reasoner writes it in the persona's voice, in parallel with the work, and
+  it is used if it arrives within `ack_timeout_s` (0.9 s). Otherwise the
+  plain `thinking` line ("Let me see, sir.") is said. Only a skill's request
+  is restated, never what the NLU could not place, and never a dialog.
+- An opening line must not answer: one with a number the user did not say,
+  or that says it is done ("I have noted …", seen live), or longer than 22
+  words, is thrown away for the plain line.
+- Then a `still_thinking` line ("Still looking, sir.") after every
+  `still_every_s` (3 s) of silence, never the same one twice running, at
+  most 8, until the answer.
+- The answer follows as soon as it is ready, never over a line being said
+  (one speech lock). None of these lines is part of what the turn said
+  (memory, the interaction log). A quick turn says only its answer.
+
+Dry run, live Ollama, skills slowed:
+- "what time is it": the answer at 0.01 s, nothing else.
+- "search black holes" (2.5 s): "I understand, sir. Let me retrieve the
+  information on black holes…" at 0.8 s, the answer at 3.3 s.
+- "note that the dentist is on friday" (8 s): "Let me add a note about the
+  dentist appointment on Friday." at 0.5 s, "Bear with me, sir." at 3.7 s,
+  "A moment longer, sir." at 6.9 s, "Noted, sir." at 8.2 s.

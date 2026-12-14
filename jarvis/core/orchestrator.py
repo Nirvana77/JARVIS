@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Literal
 
 from jarvis.core.reasoner import SPEAK_RESERVE_S
+from jarvis.core import aloud as _aloud
 from jarvis.core import clock as _clock
 from jarvis.core import forgetting as _forgetting
 from jarvis.core import mishear as _mishear
@@ -93,6 +94,9 @@ State = Literal["idle", "listening", "thinking", "acting", "speaking"]
 
 # intent tags handled inline by the orchestrator (not skills), and the action
 # they map to. Everything else is either action "none" (canned reply) or a skill.
+#: thinking aloud: at most this many "still working" lines in one turn
+MAX_STILL = 8
+
 _META_ACTIONS = {
     "greeting": "start",
     "goodbye": "exit",
@@ -399,29 +403,85 @@ class Orchestrator:
             await asyncio.sleep(0.2)
             self._drain_mic()
 
-    async def _think_aloud(self) -> None:
-        """The owner, 2026-12-14: speak while thinking, as people do. Nothing
-        said ``filler_after_s`` into the turn: a short line in the persona's
-        voice while the work goes on; still nothing at ``still_after_s``: one
-        more. Not part of what the turn said: a filler is not an answer.
+    async def _think_aloud(self, label: str, text: str) -> None:
+        """The owner, 2026-12-14: JARVIS talks while it works, until the
+        answer is ready. The work started with the turn; if no answer is out
+        ``ack_after_s`` in, say an opening line about the request (the local
+        reasoner's, written meanwhile, or the plain ``thinking`` line), then
+        a ``still_thinking`` line after every ``still_every_s`` of silence,
+        ``MAX_STILL`` at most. None of it is part of what the turn said.
         Cancelled with the turn; a line already started is finished."""
         options = self.config.persona
-        first, later = options.filler_after_s, options.still_after_s
-        if first <= 0:
+        if options.ack_after_s <= 0:
             return
-        await asyncio.sleep(first)
-        if not await self._filler("thinking"):
-            return
-        if later > first:
-            await asyncio.sleep(later - first)
-            await self._filler("still_thinking")
+        started = time.monotonic()
+        opening = None
+        if self._may_paraphrase(label):
+            opening = asyncio.ensure_future(
+                run_detached(self._opening_line, label, text, name="opening-line"))
+        try:
+            await asyncio.sleep(options.ack_after_s)
+            if self._answered():
+                return
+            line = None
+            if opening is not None:
+                left = options.ack_timeout_s - (time.monotonic() - started)
+                try:
+                    line = await asyncio.wait_for(asyncio.shield(opening), timeout=max(0.0, left))
+                except Exception:  # noqa: BLE001 — late or failed: the plain line
+                    line = None
+            if not await self._filler(line or self.persona.line("thinking", "")):
+                return
+            last = None
+            for _ in range(MAX_STILL):
+                if options.still_every_s <= 0:
+                    return
+                await asyncio.sleep(options.still_every_s)
+                line = self.persona.line("still_thinking", "")
+                for _retry in range(4):  # not the same line twice running,
+                    if line != last:  # unless the persona has only the one
+                        break
+                    line = self.persona.line("still_thinking", "")
+                if not await self._filler(line):
+                    return
+                last = line
+        finally:
+            if opening is not None and not opening.done():
+                opening.cancel()
 
-    async def _filler(self, event: str) -> bool:
+    def _may_paraphrase(self, label: str) -> bool:
+        reasoner = self.reasoner
+        if reasoner is None or not getattr(reasoner, "available", False):
+            return False
+        if not _aloud.paraphrasable(label):
+            return False
+        try:
+            return label in self.registry.names()
+        except Exception:  # noqa: BLE001 — a fake without a roster
+            return False
+
+    def _opening_line(self, label: str, text: str) -> str | None:
+        """Blocking: the reasoner's opening line for this request, or None."""
+        try:
+            what = self.registry.manifest(label).description
+        except Exception:  # noqa: BLE001
+            what = label.replace("_", " ")
+        character = getattr(self.persona, "character", None)
+        system = _aloud.SYSTEM.format(character=character() if callable(character) else "")
+        reply = self.reasoner.generate(
+            system, _aloud.prompt(text, what),
+            temperature=0.3, timeout=self.config.persona.ack_timeout_s,
+        )
+        return _aloud.acceptable(reply, text)
+
+    def _answered(self) -> bool:
         said = self._turn_said
-        if said is None or said:
-            return False  # the answer, or a question, is already out
-        line = self.persona.line(event, "")
-        if not line:
+        return said is None or bool(said)
+
+    async def _filler(self, line: str) -> bool:
+        """Say ``line`` while the turn works, unless its answer (or a question)
+        is already out. False: nothing was said, and nothing more will be."""
+        if not line or self._answered():
             return False
         log.info("thinking aloud: %r", line)
         # shielded: cancelling the turn's filler must not cut a line in half
@@ -689,7 +749,7 @@ class Orchestrator:
             self._commit_provisional()
         self._record = self._new_record(device, label, text, confidence)
         self._turn_said = []
-        aloud = asyncio.ensure_future(self._think_aloud())
+        aloud = asyncio.ensure_future(self._think_aloud(label, text))
         try:
             if repeated is not None:
                 await self._retry_differently(text, repeated)

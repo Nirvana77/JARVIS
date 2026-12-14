@@ -51,12 +51,16 @@ class GeneralConfig:
 @dataclass(frozen=True)
 class PersonaConfig:
     active: str = "jarvis"
-    #: Thinking aloud (the owner, 2026-12-14): nothing said this long into a
-    #: turn, and JARVIS says a short line ("One moment, sir.") while the work
-    #: goes on; 0 turns it off ...
-    filler_after_s: float = 1.5
-    #: ... and one more ("Still working on it, sir.") if it is still going
-    still_after_s: float = 6.0
+    #: Thinking aloud (the owner, 2026-12-14): no answer this long into a
+    #: turn, and JARVIS says an opening line about the request while the work
+    #: goes on; 0 turns all of it off ...
+    ack_after_s: float = 0.4
+    #: ... written by the local reasoner in parallel with the work, if it has
+    #: one this long into the turn; otherwise the plain ``thinking`` line ...
+    ack_timeout_s: float = 0.9
+    #: ... and then a short line after every this long of silence, until the
+    #: answer is ready (0: only the opening line)
+    still_every_s: float = 3.0
 
 
 @dataclass(frozen=True)
@@ -830,8 +834,9 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         general=GeneralConfig(language=language, timezone=_timezone(general.get("timezone", ""))),
         persona=PersonaConfig(
             active=active_persona,
-            filler_after_s=max(0.0, float(persona.get("filler_after_s", 1.5))),
-            still_after_s=max(0.0, float(persona.get("still_after_s", 6.0))),
+            ack_after_s=max(0.0, float(persona.get("ack_after_s", 0.4))),
+            ack_timeout_s=max(0.0, float(persona.get("ack_timeout_s", 0.9))),
+            still_every_s=max(0.0, float(persona.get("still_every_s", 3.0))),
         ),
         wake=WakeConfig(
             model=wake.get("model", "hey_jarvis"),

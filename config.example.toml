@@ -17,9 +17,12 @@ timezone = ""             # an IANA zone, e.g. "Europe/Stockholm": what "now" is
 
 [persona]
 active = "jarvis"         # a directory under personas/; JARVIS_PERSONA overrides
-filler_after_s = 1.5      # thinking aloud: nothing said this long into a turn, and a short
-                          # line ("One moment, sir.") while the work goes on; 0 = off
-still_after_s = 6.0       # ...and one more ("Still working on it, sir.") if still going
+ack_after_s = 0.4         # thinking aloud: no answer this long into a turn, and JARVIS says
+                          # what it understood and is doing, while it does it; 0 = off
+ack_timeout_s = 0.9       # ...in words the local reasoner writes meanwhile, if they come
+                          # this soon; else the plain "Let me see, sir."
+still_every_s = 3.0       # ...then a short line after every this long of silence, until the
+                          # answer is ready ("Still looking, sir."); 0 = only the opening
 
 # ---------------------------------------------------------------- all-in-one
 # Ignored by `serve` and `edge`: on that path the edge owns the microphone and

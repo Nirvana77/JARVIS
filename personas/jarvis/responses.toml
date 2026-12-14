@@ -46,7 +46,8 @@ reply_thanks       = ["A pleasure, sir.", "Always, sir.", "Happy to be of use, s
 nothing_to_undo    = ["There is nothing of mine to undo, sir."]
 undo_confirm       = ["Shall I put back the previous '{name}', sir?"]
 
-# Thinking aloud: said when an answer is taking a moment, while the work goes
-# on ([persona] filler_after_s / still_after_s). Short, and no promise in them.
+# Thinking aloud: while an answer is on its way ([persona] ack_after_s,
+# still_every_s). `thinking` opens when the reasoner has no line of its own
+# about the request; `still_thinking` fills the silence until the answer.
 thinking           = ["One moment, sir.", "Let me see, sir.", "Just a moment, sir.", "Bear with me, sir.", "Checking, sir."]
-still_thinking     = ["Still working on it, sir.", "Nearly there, sir.", "A moment longer, sir."]
+still_thinking     = ["Still working on it, sir.", "Nearly there, sir.", "A moment longer, sir.", "Still looking, sir.", "Bear with me, sir."]
