@@ -278,7 +278,7 @@ def rig(tmp_path, monkeypatch):
     sandbox = FakeSandbox()
     nlu = FakeNLU({
         "search black holes": ("search", 0.9),
-        "learn how to flip a coin": ("teach", 0.95),
+        "I want to teach you something": ("teach", 0.95),
         "shut down": ("shutdown", 0.95),
     })
     o = Orchestrator(
@@ -304,8 +304,11 @@ async def until(pred, timeout=5.0):
 
 
 async def teach(rig, name="coin flip", description="flip a coin", example="toss a coin"):
+    # Changed 2026-12-14 at the owner's request: "learn how to flip a coin"
+    # now builds it at once (tests/test_natural_teach.py); the dialog these
+    # tests are about is what a request with nothing named in it opens.
     rig.voice.feed(name, description, example)
-    await rig.o.handle("teach", "learn how to flip a coin", 0.95)
+    await rig.o.handle("teach", "I want to teach you something", 0.95)
 
 
 def spoken(rig):
@@ -480,7 +483,7 @@ def test_pending_question_is_asked_before_standby(rig):
         return ""  # ...then the user stays silent
 
     rig.voice.feed(
-        "learn how to flip a coin", "coin flip", "flip a coin", "toss a coin",
+        "I want to teach you something", "coin flip", "flip a coin", "toss a coin",
         release_during_the_follow_up_listen,
         "yes",  # the keep question, asked at the session's end
     )
@@ -530,7 +533,7 @@ def test_teaching_a_name_already_in_flight_is_refused(rig):
     async def scenario():
         await teach(rig)
         rig.voice.feed("coin flip", "")  # the same name twice, then give up
-        await rig.o.handle("teach", "learn how to flip a coin", 0.95)
+        await rig.o.handle("teach", "I want to teach you something", 0.95)
         assert rig.o.learning_names() == {"coin_flip"}
         assert "already working on 'coin_flip'" in spoken(rig)
         rig.claude.gate.set()
@@ -580,7 +583,7 @@ def test_standby_idle_tick_speaks_notices_but_never_asks(rig):
 def test_shutdown_cancels_a_running_job_and_cleans_up(rig):
     rig.claude = rig.o.claude_client = FakeClaude(block=True)
     rig.voice.feed(
-        "learn how to flip a coin", "coin flip", "flip a coin", "toss a coin",
+        "I want to teach you something", "coin flip", "flip a coin", "toss a coin",
         lambda: "shut down",
     )
     try:
