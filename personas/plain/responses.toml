@@ -31,3 +31,8 @@ skill_disabled     = ["'{name}' keeps failing, so I've switched it off."]
 reply_thanks       = ["You're welcome.", "Any time."]
 nothing_to_undo    = ["There is nothing to undo."]
 undo_confirm       = ["Put back the previous '{name}'?"]
+
+# Thinking aloud: said when an answer is taking a moment, while the work goes
+# on ([persona] filler_after_s / still_after_s). Short, and no promise in them.
+thinking           = ["One moment.", "Let me see.", "Just a second."]
+still_thinking     = ["Still working on it.", "Nearly there."]

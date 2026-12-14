@@ -34,6 +34,7 @@ learned skill that raises is repaired (``_start_repair``), both without a
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import datetime as _dt
 import logging
@@ -376,13 +377,57 @@ class Orchestrator:
             return
         if self._turn_said is not None:
             self._turn_said.append(text)
-        await asyncio.to_thread(self.tts.say, text)
-        # Half-duplex: while JARVIS was speaking, the mic recorded its own
-        # voice. Let the tail settle, then drop those frames so the wake word
-        # and the VAD don't trigger on them. (Real echo cancellation / barge-in
-        # is M6.)
-        await asyncio.sleep(0.2)
-        self._drain_mic()
+        await self._say_now(text)
+
+    def _speech_lock(self) -> asyncio.Lock:
+        """One line at a time: a filler and the answer never overlap. One
+        lock per event loop (tests run one orchestrator in several)."""
+        loop = asyncio.get_running_loop()
+        held = getattr(self, "_speech_lock_for", None)
+        if held is None or held[0] is not loop:
+            held = (loop, asyncio.Lock())
+            self._speech_lock_for = held
+        return held[1]
+
+    async def _say_now(self, text: str) -> None:
+        async with self._speech_lock():
+            await asyncio.to_thread(self.tts.say, text)
+            # Half-duplex: while JARVIS was speaking, the mic recorded its own
+            # voice. Let the tail settle, then drop those frames so the wake
+            # word and the VAD don't trigger on them. (Real echo cancellation /
+            # barge-in is M6.)
+            await asyncio.sleep(0.2)
+            self._drain_mic()
+
+    async def _think_aloud(self) -> None:
+        """The owner, 2026-12-14: speak while thinking, as people do. Nothing
+        said ``filler_after_s`` into the turn: a short line in the persona's
+        voice while the work goes on; still nothing at ``still_after_s``: one
+        more. Not part of what the turn said: a filler is not an answer.
+        Cancelled with the turn; a line already started is finished."""
+        options = self.config.persona
+        first, later = options.filler_after_s, options.still_after_s
+        if first <= 0:
+            return
+        await asyncio.sleep(first)
+        if not await self._filler("thinking"):
+            return
+        if later > first:
+            await asyncio.sleep(later - first)
+            await self._filler("still_thinking")
+
+    async def _filler(self, event: str) -> bool:
+        said = self._turn_said
+        if said is None or said:
+            return False  # the answer, or a question, is already out
+        line = self.persona.line(event, "")
+        if not line:
+            return False
+        log.info("thinking aloud: %r", line)
+        # shielded: cancelling the turn's filler must not cut a line in half
+        # and let the answer start over it
+        await asyncio.shield(self._say_now(line))
+        return True
 
     async def _phrase(self, text: str, skill: str | None = None) -> str:
         """The line to speak for ``text``. A skill whose lines are written in
@@ -644,6 +689,7 @@ class Orchestrator:
             self._commit_provisional()
         self._record = self._new_record(device, label, text, confidence)
         self._turn_said = []
+        aloud = asyncio.ensure_future(self._think_aloud())
         try:
             if repeated is not None:
                 await self._retry_differently(text, repeated)
@@ -653,6 +699,9 @@ class Orchestrator:
             print(f"  (cancelled {exc} — still listening)", flush=True)
             self._note(outcome="cancelled")
         finally:
+            aloud.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await aloud
             said, self._turn_said = self._turn_said, None
             record, self._record = self._record, None
             if said is not None:  # None: the turn was "forget everything"

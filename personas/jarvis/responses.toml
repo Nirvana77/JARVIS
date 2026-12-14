@@ -45,3 +45,8 @@ skill_disabled     = ["'{name}' keeps failing, sir. I have switched it off until
 reply_thanks       = ["A pleasure, sir.", "Always, sir.", "Happy to be of use, sir.", "Of course, sir."]
 nothing_to_undo    = ["There is nothing of mine to undo, sir."]
 undo_confirm       = ["Shall I put back the previous '{name}', sir?"]
+
+# Thinking aloud: said when an answer is taking a moment, while the work goes
+# on ([persona] filler_after_s / still_after_s). Short, and no promise in them.
+thinking           = ["One moment, sir.", "Let me see, sir.", "Just a moment, sir.", "Bear with me, sir.", "Checking, sir."]
+still_thinking     = ["Still working on it, sir.", "Nearly there, sir.", "A moment longer, sir."]

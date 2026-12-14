@@ -384,3 +384,18 @@ Fixed on `answer-in-10s`:
 Not covered: a skill's own network call (Wikipedia, the cluster) still has
 its own timeout. A request made while another room holds the floor waits,
 but JARVIS says "One moment, sir" first.
+
+### Thinking aloud (2026-12-14, the owner's idea)
+
+"Make Jarvis speak a middle message in between thoughts, like how people
+speak while thinking": the response is instant, the meaning takes the time
+it takes. If nothing has been said `[persona] filler_after_s` (1.5 s) into
+a turn, JARVIS says a short line in the persona's voice (`thinking`: "One
+moment, sir.") and the work goes on. If it is still going at
+`still_after_s` (6 s), it says one more (`still_thinking`: "Nearly there,
+sir."). The answer waits for a filler to finish; they never overlap (one
+speech lock). A filler is not part of what the turn said, so it is not in
+memory or the interaction log. Quick turns get none.
+
+Dry run, the clock skill slowed to 7 s: "One moment, sir." at 1.5 s,
+"Nearly there, sir." at 6.2 s, the time at 7.0 s.

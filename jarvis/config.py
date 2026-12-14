@@ -51,6 +51,12 @@ class GeneralConfig:
 @dataclass(frozen=True)
 class PersonaConfig:
     active: str = "jarvis"
+    #: Thinking aloud (the owner, 2026-12-14): nothing said this long into a
+    #: turn, and JARVIS says a short line ("One moment, sir.") while the work
+    #: goes on; 0 turns it off ...
+    filler_after_s: float = 1.5
+    #: ... and one more ("Still working on it, sir.") if it is still going
+    still_after_s: float = 6.0
 
 
 @dataclass(frozen=True)
@@ -822,7 +828,11 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
 
     return Config(
         general=GeneralConfig(language=language, timezone=_timezone(general.get("timezone", ""))),
-        persona=PersonaConfig(active=active_persona),
+        persona=PersonaConfig(
+            active=active_persona,
+            filler_after_s=max(0.0, float(persona.get("filler_after_s", 1.5))),
+            still_after_s=max(0.0, float(persona.get("still_after_s", 6.0))),
+        ),
         wake=WakeConfig(
             model=wake.get("model", "hey_jarvis"),
             threshold=float(wake.get("threshold", 0.5)),
