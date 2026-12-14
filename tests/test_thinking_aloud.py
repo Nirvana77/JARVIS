@@ -1,23 +1,27 @@
 """Thinking aloud: JARVIS talks while it works, until the answer is ready.
 
 The owner, 2026-12-14: "say for example you're asking what is my next
-calendar. He will start by saying [what he understood and what he is going
-to do]. And while he does that, in the background he's still processing ...
-And if it takes too long ... he will say something in between, so that the
-user doesn't think he didn't answer because he didn't know. So he's always
-talking until his meaning is done."
+calendar. He will start by saying [something]. And while he does that, in
+the background he's still processing ... And if it takes too long ... he
+will say something in between, so that the user doesn't think he didn't
+answer because he didn't know. So he's always talking until his meaning is
+done." And then: the opening is a funny remark on the request, "like I'm
+speaking to the personality it is based on". No limit on its words or on
+how long it takes to say; only on how long it takes to *write*: 1.5 s at
+most. An essay is cut to 5 sentences.
 
-- The work starts at once. If no answer is ready ``[persona] ack_after_s``
-  into the turn, JARVIS says an **opening line** about the request: written
-  by the local reasoner in the persona's voice, in parallel with the work
-  (``ack_timeout_s`` at most), or the persona's plain ``thinking`` line.
+- The work starts at once. If no answer is out ``[persona] ack_after_s``
+  into the turn, JARVIS says the **remark**: written by the local reasoner
+  from the persona's character and its own lines, in parallel with the
+  work, if it is ready ``ack_timeout_s`` into the turn; otherwise the
+  persona's plain ``thinking`` line.
 - Then, while the work goes on, a short line after every ``still_every_s``
   of silence (``still_thinking``), up to ``MAX_STILL``.
 - The answer follows as soon as it is ready, never over a line being said.
 - A quick turn says only its answer. None of this is part of what the turn
   said (memory, the interaction log).
-- An opening line must not answer: one with a number the user did not say
-  is thrown away.
+- The remark must not answer: one with a number the user did not say, that
+  says it is done, or that trails off, is thrown away.
 """
 
 from __future__ import annotations
@@ -68,7 +72,7 @@ class TimedTTS:
 class AckReasoner:
     """Answers the opening-line prompt after ``takes_s`` with ``line``."""
 
-    def __init__(self, line="You'd like a search on black holes, sir. One moment.", takes_s=0.05):
+    def __init__(self, line="Black holes again, sir. I'll fetch a torch.", takes_s=0.05):
         self.line = line
         self.takes_s = takes_s
         self.available = True
@@ -99,18 +103,31 @@ def turn(orch, text="search black holes", label="search"):
 # -- the opening line -------------------------------------------------------------
 
 
-def test_a_slow_turn_opens_with_what_it_understood_then_answers():
+def test_a_slow_turn_opens_with_a_remark_then_answers():
     reasoner = AckReasoner()
     orch = slow_orch(0.6, reasoner=reasoner)
     turn(orch)
     spoken = orch._persona.spoken
-    assert spoken[0] == "You'd like a search on black holes, sir.", "the first sentence only"
+    assert spoken[0] == "Black holes again, sir. I'll fetch a torch.", "the whole remark"
     assert spoken[-1].startswith("done:search")
     assert len(spoken) == 2
     # it was asked about this request, and told what the skill does
     _system, prompt, options = reasoner.prompts[0]
     assert "search black holes" in prompt and "Search." in prompt
-    assert options["timeout"] <= 0.3
+    assert options["timeout"] == 0.3, "it may take only ack_timeout_s to write"
+
+
+def test_the_remark_is_written_in_the_personas_own_voice():
+    """The persona's character and its own lines (from the films), not a
+    description of a butler."""
+    reasoner = AckReasoner()
+    orch = slow_orch(0.6, reasoner=reasoner)
+    orch._persona.voice_prompt = lambda text: f"You are JARVIS.\nLines: <film lines near {text}>"
+    turn(orch)
+    system, _prompt, _options = reasoner.prompts[0]
+    assert system.startswith("You are JARVIS.")
+    assert "<film lines near search black holes>" in system
+    assert "funny" in system
 
 
 def test_the_opening_line_starts_while_the_work_is_running():
@@ -120,10 +137,17 @@ def test_the_opening_line_starts_while_the_work_is_running():
     assert start < 0.35, "said at once, not after the work"
 
 
-def test_a_slow_reasoner_gives_the_plain_line_instead():
-    orch = slow_orch(0.8, reasoner=AckReasoner(takes_s=1.0))
+def test_a_remark_not_written_in_time_gives_the_plain_line():
+    orch = slow_orch(0.8, reasoner=AckReasoner(takes_s=1.0))     # ack_timeout_s 0.3
     turn(orch)
     assert orch._persona.spoken[0] == "<thinking>"
+
+
+def test_an_answer_ready_before_the_remark_is_not_held_back():
+    orch = slow_orch(0.15, reasoner=AckReasoner(takes_s=0.25), ack_timeout_s=1.0)
+    turn(orch)
+    assert len(orch._persona.spoken) == 1
+    assert orch._persona.spoken[0].startswith("done:search")
 
 
 def test_without_a_reasoner_it_is_the_plain_line():
@@ -143,14 +167,12 @@ def test_an_unclear_turn_is_not_paraphrased():
 @pytest.mark.parametrize("line", [
     "Your next meeting is at 3 pm, sir.",         # a number nobody said: an answer
     "",                                            # nothing
-    "Sir, " + "very " * 30 + "well.",              # a speech, not an opening line
     # live, 2026-12-14, before the note was written: it claims the result
     "I have noted the dentist appointment for Friday.",
     "Done, sir. Your calendar is open.",
     # live, 2026-12-14: unfinished, and an example said back
     "A dental appointment on a Friday, sir—how very...",
     "A coffee note, sir, how very",
-    "Checking whether your diary has forgiven you yet, sir.",
 ])
 def test_an_opening_line_that_answers_or_rambles_is_thrown_away(line):
     assert aloud.acceptable(line, "what is next in my calendar") is None
@@ -161,33 +183,25 @@ def test_an_opening_line_keeps_the_numbers_the_user_said():
     assert line == "A timer for 5 minutes, sir."
 
 
-def test_a_long_remark_keeps_its_first_clause():
-    """Live, qwen3:8b: a remark, a dash, and a second thought."""
-    line = aloud.acceptable(
-        "Another inquiry into the cosmos, sir—though I suspect your curiosity is "
-        "more about the metaphor than the physics.", "search black holes")
-    assert line == "Another inquiry into the cosmos, sir."
+def test_a_long_remark_is_said_whole():
+    """No word limit: the owner."""
+    line = ("Another inquiry into the cosmos, sir, though I suspect your curiosity is "
+            "more about the metaphor than the physics, as ever.")
+    assert aloud.acceptable(line, "search black holes") == line
 
 
-def test_only_the_first_sentence_is_said():
-    """The owner: an answer ready early should not wait behind a speech."""
-    line = aloud.acceptable("The abyss beckons, sir. Fetching it now. Do enjoy.",
-                            "search black holes")
-    assert line == "The abyss beckons, sir."
+def test_markdown_is_not_read_out():
+    line = aloud.acceptable("Sir, the Eiffel Tower is rather *dramatic* for a **search**.",
+                            "search the eiffel tower")
+    assert line == "Sir, the Eiffel Tower is rather dramatic for a search."
 
 
-def test_the_remark_is_asked_for_in_the_personas_own_voice():
-    system = aloud.SYSTEM.format(character="You are a pirate.")
-    assert system.startswith("You are a pirate.")
-    assert "ONE short sentence" in system and "your own voice" in system
-
-
-def test_a_quick_turn_says_only_its_answer():
-    reasoner = AckReasoner()
-    orch = slow_orch(0.0, reasoner=reasoner, ack_after_s=0.5)
-    turn(orch)
-    assert len(orch._persona.spoken) == 1
-    assert orch._persona.spoken[0].startswith("done:search")
+def test_an_essay_is_cut_to_five_sentences():
+    essay = " ".join(f"Point number {w}, sir." for w in
+                     ["one", "two", "three", "four", "five", "six", "seven"])
+    line = aloud.acceptable(essay, "search black holes")
+    assert aloud.sentences(line) == aloud.sentences(essay)[:aloud.MAX_SENTENCES]
+    assert aloud.MAX_SENTENCES == 5
 
 
 # -- always talking until the answer -----------------------------------------------
@@ -276,5 +290,5 @@ def test_the_jarvis_persona_has_the_lines():
 def test_the_config_defaults():
     persona = load_config().persona
     assert 0 < persona.ack_after_s <= 0.6
-    assert persona.ack_after_s < persona.ack_timeout_s <= 1.2
+    assert persona.ack_timeout_s == 1.5           # the owner: written in 1.5 s at most
     assert 2.0 <= persona.still_every_s <= 4.0

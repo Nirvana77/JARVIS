@@ -55,9 +55,11 @@ class PersonaConfig:
     #: turn, and JARVIS says an opening line about the request while the work
     #: goes on; 0 turns all of it off ...
     ack_after_s: float = 0.4
-    #: ... written by the local reasoner in parallel with the work, if it has
-    #: one this long into the turn; otherwise the plain ``thinking`` line ...
-    ack_timeout_s: float = 0.9
+    #: ... a remark in the persona's voice and humour, written by the local
+    #: reasoner in parallel with the work. The owner: it must be written fast,
+    #: this long at most from the start of the turn; otherwise the plain
+    #: ``thinking`` line. (How long it takes to *say* is not limited.) ...
+    ack_timeout_s: float = 1.5
     #: ... and then a short line after every this long of silence, until the
     #: answer is ready (0: only the opening line)
     still_every_s: float = 3.0
@@ -835,7 +837,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         persona=PersonaConfig(
             active=active_persona,
             ack_after_s=max(0.0, float(persona.get("ack_after_s", 0.4))),
-            ack_timeout_s=max(0.0, float(persona.get("ack_timeout_s", 0.9))),
+            ack_timeout_s=max(0.0, float(persona.get("ack_timeout_s", 1.5))),
             still_every_s=max(0.0, float(persona.get("still_every_s", 3.0))),
         ),
         wake=WakeConfig(

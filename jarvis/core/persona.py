@@ -190,6 +190,17 @@ class Persona:
             parts.append("Rules:\n" + "\n".join(f"- {r}" for r in self.rules))
         return "\n\n".join(parts)
 
+    def voice_prompt(self, text: str, k: int = 8) -> str:
+        """The character, and ``k`` of its own lines nearest ``text`` as
+        examples of the voice: for a line written in character from scratch
+        (thinking aloud's remark). Without an embedder, the character alone."""
+        try:
+            shots = self._nearest_style_lines(text, k)
+        except Exception as exc:  # noqa: BLE001
+            log.info("no style lines for the voice prompt: %s", exc)
+            shots = []
+        return self._system_prompt(shots)
+
     def _system_prompt(self, shots: list[str]) -> str:
         parts = [self.character()]
         if shots:

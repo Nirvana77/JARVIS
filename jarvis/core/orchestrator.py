@@ -466,11 +466,15 @@ class Orchestrator:
             what = self.registry.manifest(label).description
         except Exception:  # noqa: BLE001
             what = label.replace("_", " ")
-        character = getattr(self.persona, "character", None)
-        system = _aloud.SYSTEM.format(character=character() if callable(character) else "")
+        voice_prompt = getattr(self.persona, "voice_prompt", None)
+        if callable(voice_prompt):
+            voice = voice_prompt(text)
+        else:
+            character = getattr(self.persona, "character", None)
+            voice = character() if callable(character) else ""
         reply = self.reasoner.generate(
-            system, _aloud.prompt(text, what),
-            temperature=0.3, timeout=self.config.persona.ack_timeout_s,
+            _aloud.system(voice), _aloud.prompt(text, what),
+            temperature=0.8, timeout=self.config.persona.ack_timeout_s,
         )
         return _aloud.acceptable(reply, text)
 

@@ -1,55 +1,54 @@
-"""Thinking aloud: the opening line JARVIS says while it works.
+"""Thinking aloud: the remark JARVIS opens with while it works.
 
-The owner, 2026-12-14: asked something that takes a while, JARVIS says at
-once a remark on the request in the persona's own voice (JARVIS: a dry aside,
-"Checking whether your diary has forgiven you yet, sir."), does it
-meanwhile, and keeps talking until the answer is ready. One sentence, so an
-answer that is ready early waits for no more than that. The local reasoner writes that line, in
-the persona's voice, in parallel with the work. This module is its prompt
-and the check on what comes back: an opening line says what is being done,
-never the answer, so a line with a number the user did not say (a time, a
-count, a temperature) is thrown away, and so is anything long.
+The owner, 2026-12-14: asked something that takes a while, JARVIS opens with
+a remark on the request, funny, in the voice of the character the persona is
+based on ("like I'm speaking to the personality it is based on"), does the
+request meanwhile, and keeps talking until the answer is ready.
+
+The owner's limits: the remark has to be *written* fast, ``[persona]
+ack_timeout_s`` (1.5 s) at most, else the plain line is said. Its length is
+not limited by words or by how long it takes to say: it is asked to be
+short, and only an essay is cut, to ``MAX_SENTENCES``.
+
+This module is the prompt and the check on what comes back. The remark is
+said before the answer exists, so it must not pretend to know it: a remark
+with a number the user did not say, or that says the job is done, or that
+trails off, is thrown away for the plain line.
 """
 
 from __future__ import annotations
 
 import re
 
-#: one sentence, not a speech: an answer ready early waits only this long
-MAX_WORDS = 16
+#: the owner: "if it is an essay, that is the maximum: 3-5 sentences"
+MAX_SENTENCES = 5
 
-#: labels whose request the reasoner may restate: skills. Not what the NLU
-#: could not place (the reasoner would pretend to have understood it), and
-#: not the session's own dialogs and actions.
+#: labels whose request the reasoner may remark on: skills. Not what the NLU
+#: could not place (it would pretend to have understood), and not the
+#: session's own dialogs and actions.
 _NOT_PARAPHRASED = frozenset({
     "unknown", "greeting", "goodbye", "shutdown", "teach", "edit_skill",
     "revert_skill", "remove_skill", "recall_memory", "forget_memory",
     "forget_fact", "correction", "learned_today", "undo_change",
 })
 
-#: the shape of the line, for requests unlikely to be asked: a small model
-#: otherwise says the example back (live, 2026-12-14: "Light reading for a
-#: Monday, sir." for "search black holes", the example's own request)
-EXAMPLES = (
-    ("what is next in my calendar", "Checking whether your diary has forgiven you yet, sir."),
-    ("polish the armour", "Another evening of vanity maintenance, sir."),
-)
-
-SYSTEM = (
-    "{character}\n\n"
+TASK = (
     "The user has just asked you for something, and you are starting on it "
-    "now. Before the answer, say ONE short sentence (at most 14 words): a "
-    "remark on the request in your own voice and humour, which shows you "
-    "understood it. If your character is witty, make it a dry aside. It is "
-    "not done yet: never say \"I have\" or \"done\". Do NOT give the answer "
-    "or any result: you do not know it yet. No numbers, times or names that "
-    "the user did not say. A complete sentence: no trailing dots or dashes. "
-    "Make it about THIS request; never reuse an example.\n\n"
-    "Examples of the shape, for a dry, witty butler (other requests):\n"
-    + "\n".join(f'"{heard}" -> "{said}"' for heard, said in EXAMPLES)
+    "now. Before the answer, make a remark on the request: genuinely funny, "
+    "exactly as you would say it in the films, in your own voice and humour. "
+    "Keep it short, usually a sentence or two. It is not done yet: never say "
+    "\"I have\" or \"done\". Do NOT give the answer or any result: you do "
+    "not know it yet. No numbers, times or names that the user did not say. "
+    "Reply with only the remark."
 )
 
-#: it is not done yet: a line that says it is, is saying the result
+
+def system(voice: str) -> str:
+    """``voice``: the persona's character, and lines of its own as examples."""
+    return f"{voice}\n\n{TASK}" if voice else TASK
+
+
+#: it is not done yet: a remark that says it is, is saying the result
 _DONE = re.compile(
     r"\b(i have|i've|has been|have been|is done|all done|done|is set|completed?)\b", re.I)
 
@@ -66,24 +65,17 @@ def _numbers(text: str) -> set[str]:
     return set(re.findall(r"\d+", text or ""))
 
 
-def first_sentence(text: str) -> str:
-    parts = re.split(r"(?<=[.!?])\s+", text, maxsplit=1)
-    return parts[0] if parts else ""
+def sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.!?])\s+", text) if s]
 
 
 def acceptable(line: str, heard: str) -> str | None:
-    """The sentence to speak, or None when it is no opening line. Only the
-    first sentence: the answer, if it is ready meanwhile, waits for no more
-    than that (the owner, 2026-12-14)."""
+    """The remark to say, or None when it is no opening remark."""
     line = " ".join((line or "").split()).strip().strip('"').strip("'").strip()
-    line = first_sentence(line).strip().strip('"').strip("'").strip()
-    if len(line.split()) > MAX_WORDS:
-        # qwen3 likes a second clause after a dash ("Another inquiry into the
-        # cosmos, sir—though I suspect …"): the first is the remark
-        head = re.split(r"\s*(?:—|–| - |;)\s*", line, maxsplit=1)[0].rstrip(" ,")
-        if head != line:
-            line = head + "."
-    if not line or len(line.split()) > MAX_WORDS:
+    # spoken, not read: qwen3 emphasises with markdown (live: "*dramatic*")
+    line = re.sub(r"(\*{1,3}|_{1,3})(\S[^*_]*?\S|\S)\1", r"\2", line).replace("*", "")
+    line = " ".join(sentences(line)[:MAX_SENTENCES])
+    if not line:
         return None
     if not _numbers(line) <= _numbers(heard):
         return None  # a number nobody said: it is answering, and guessing
@@ -91,11 +83,4 @@ def acceptable(line: str, heard: str) -> str | None:
         return None  # "I have noted …" before anything is noted
     if re.search(r"(\.\.\.|…|[-–—,;:])$", line) or not re.search(r"[.!?]$", line):
         return None  # "how very..." — not a finished sentence
-    if any(_same(line, said) for _heard, said in EXAMPLES):
-        return None  # the example, said back
     return line
-
-
-def _same(a: str, b: str) -> bool:
-    words = lambda t: re.findall(r"[a-z']+", t.lower())  # noqa: E731
-    return words(a) == words(b)

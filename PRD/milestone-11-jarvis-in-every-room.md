@@ -399,14 +399,17 @@ didn't know".
   it is used if it arrives within `ack_timeout_s` (0.9 s). Otherwise the
   plain `thinking` line ("Let me see, sir.") is said. Only a skill's request
   is restated, never what the NLU could not place, and never a dialog.
-- The owner, next: the opening is **one sentence, a remark on the request
-  in the loaded persona's own voice and humour** (JARVIS: a dry aside), so
-  an answer that is ready early waits behind one sentence at most. Only the
-  first sentence is said; past 16 words, the clause before a dash.
+- The owner, then: the opening is a **funny remark on the request, as the
+  character the persona is based on would say it**. The prompt carries the
+  persona's character and 8 of its own lines (from the films) nearest the
+  request (`Persona.voice_prompt`). No limit on its words or on how long it
+  takes to say; it is asked to be short, and an essay is cut to 5
+  sentences. The limit is on how long it takes to *write*: 1.5 s into the
+  turn (`ack_timeout_s`), else the plain line. An answer ready first is
+  never held back for a remark. Markdown in it is not read out.
 - An opening line must not answer: one with a number the user did not say,
-  that says it is done ("I have noted …", seen live), that trails off
-  ("how very..."), or that is the prompt's example said back, is thrown
-  away for the plain line.
+  that says it is done ("I have noted …", seen live), or that trails off
+  ("how very..."), is thrown away for the plain line.
 - Then a `still_thinking` line ("Still looking, sir.") after every
   `still_every_s` (3 s) of silence, never the same one twice running, at
   most 8, until the answer.
@@ -414,13 +417,15 @@ didn't know".
   (one speech lock). None of these lines is part of what the turn said
   (memory, the interaction log). A quick turn says only its answer.
 
-Dry run, live Ollama, skills slowed (the one-sentence remark):
-- "search the eiffel tower": "A rather peculiar request, sir." at 0.7 s,
-  the answer at 1.4 s.
-- "note that i need more coffee": "Another caffeine-fueled entry in the
-  annals of your productivity, sir." at 0.5 s, "Still working on it, sir."
-  at 3.7 s, "Noted, sir." at 5.2 s.
-- A remark later than 0.9 s gives the plain line ("One moment, sir.").
+Dry run, live Ollama, skills slowed (the remark in the character's voice,
+written in 0.5-0.8 s):
+- "search jupiter": "A most peculiar query, sir. One might assume a planet
+  is sufficiently explored by now." at 0.7 s, the answer at 1.4 s.
+- "note that i need more coffee": "Sir, I daresay you'll be the first to
+  admit that caffeine is rather overrated." at 0.7 s, "Nearly there, sir."
+  at 3.9 s, "Noted, sir." at 5.2 s.
+- "search black holes": the remark was not written in 1.5 s, and the answer
+  was ready at 1.45 s anyway: the answer alone.
 
 The first version, before the remark (a restatement):
 - "what time is it": the answer at 0.01 s, nothing else.
