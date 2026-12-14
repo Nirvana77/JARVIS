@@ -243,6 +243,14 @@ far end of the room, and it worked.** Reach the laptop as
 kevin-ai's Twingate connector (a restart of the connector drops it for one
 reconnect).
 
+**Known issue #22, fixed (2026-12-14), before part D.** The two full-pipeline
+tests in `tests/test_text_io.py` ran on the checkout's own `data/` (on the
+owner's machine, the pod's): they trained the NLU there, appended to the
+interaction log and called Wikipedia. They now use a tmp data dir with a
+model trained once per module, and a faked `search`. A third test checks that
+a conversation writes only under the test's data dir. With that, the suite
+is safe in a worktree that links the real `data/`.
+
 ## Spike first (half a day, on the laptop)
 
 - Run today's edge on the laptop against the dev brain: does the mic work
