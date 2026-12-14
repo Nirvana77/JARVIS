@@ -25,7 +25,7 @@ import logging
 import time
 from dataclasses import dataclass
 
-from jarvis.attention.lines import and_list, combine, lower_first, welcome_back
+from jarvis.attention.lines import and_list, combine, lower_first, sentence, welcome_back
 from jarvis.attention.policy import Item, Situation, decide
 from jarvis.attention.sources import item_from_story, items_from_alertmanager
 from jarvis.attention.store import AttentionStore
@@ -37,6 +37,11 @@ __all__ = ["Attention", "AttentionSettings", "build_attention"]
 #: how far back a news poll looks; read and escalated flags change within it
 NEWS_WINDOW_S = 48 * 3600.0
 _NOT_PLAYING = ("idle", "paused", "off", "standby", "unavailable", "unknown")
+#: M11 part D: "explain it" / "silence it" are about what was said this recently
+FOLLOW_UP_WINDOW_S = 15 * 60.0
+#: and "silence it" keeps that alert or product to itself for this long
+SILENCE_S = 24 * 3600.0
+_NOTHING_LATELY = "I haven't announced anything in the last quarter of an hour, sir."
 
 
 @dataclass
@@ -133,6 +138,53 @@ class Attention:
             return f"One alert is firing, sir: {titles[0]}."
         return f"{len(titles)} alerts are firing, sir: {and_list(titles[:5])}."
 
+    # -- the follow-up (M11 part D) ------------------------------------------
+
+    def _last_said(self) -> list[Item]:
+        last = self.store.read().get("last_said") or {}
+        if not last or self.clock() - float(last.get("at") or 0.0) > FOLLOW_UP_WINDOW_S:
+            return []
+        return [Item.from_json(d) for d in last.get("items") or []]
+
+    def explain_last(self) -> str:
+        """"Explain it": more about what was just announced. From what the
+        source said (the alert's description, cybernews's summary); nothing
+        is made up, and Claude is not asked."""
+        items = self._last_said()
+        if not items:
+            return _NOTHING_LATELY
+        lines = []
+        for item in items[:3]:
+            what = _stop(lower_first(item.title))
+            if item.detail:
+                lines.append(f"Sir, {what} {sentence(item.detail)}")
+            elif item.kind == "news":
+                lines.append(f"Cybernews has nothing beyond the headline, sir: {what}")
+            else:
+                lines.append(f"That is all the alert says, sir: {what}")
+        return " ".join(lines)
+
+    def silence_last(self) -> str:
+        """"Silence it": what was just announced is not said again for a day
+        (it still goes to the digest). Never the motorcycle alarm."""
+        items = self._last_said()
+        if not items:
+            return _NOTHING_LATELY
+        bike = [i for i in items if i.level == "bike"]
+        rest = [i for i in items if i.level != "bike" and i.topic]
+        if rest:
+            until = self.clock() + SILENCE_S
+            with self.store.update() as state:
+                for item in rest:
+                    state["muted"][item.topic] = until
+        if not rest:
+            return "I'm afraid I can't silence the motorcycle alarm, sir."
+        titles = "; ".join(lower_first(i.title) for i in rest)
+        line = f"Very good, sir. Silenced until tomorrow: {_stop(titles)}"
+        if bike:
+            line += " The motorcycle alarm, I'm afraid, I can't silence."
+        return line
+
     def news_digest(self) -> str:
         news = [Item.from_json(d) for d in self.store.read()["digest"] if d.get("kind") == "news"]
         if not news:
@@ -169,12 +221,16 @@ class Attention:
         await self._poll_home(now)
         stories = await self._poll_news(now)
         said = await asyncio.to_thread(self._decide, now, stories)
-        for text, watch, interrupt in said:
+        for text, watch, interrupt, items, everywhere in said:
+            where = []
             if self.speaker is not None:
-                await self.speaker.say(text, watch=watch)
-            if interrupt:
-                with self.store.update() as state:
+                where = await self.speaker.say(text, watch=watch, everywhere=everywhere)
+            with self.store.update() as state:
+                if interrupt:
                     state["interrupts"].append(now)
+                if where:
+                    # what "explain it" and "silence it" are about
+                    state["last_said"] = {"at": self.clock(), "items": [i.to_json() for i in items]}
 
     async def _poll_home(self, now: float) -> None:
         s = self.settings
@@ -222,11 +278,12 @@ class Attention:
         m = local.hour * 60 + local.minute
         return start <= m < end if start < end else (m >= start or m < end)
 
-    def _decide(self, now: float, stories: list[dict] | None) -> list[tuple[str, bool, bool]]:
+    def _decide(self, now: float, stories: list[dict] | None) -> list[tuple]:
         """Everything that needs the shared state, under its lock. Returns
-        what to say: (text, also on the watch, counts as an interruption)."""
+        what to say: (text, also on the watch, counts as an interruption, the
+        items it is about, in every room)."""
         s = self.settings
-        out: list[tuple[str, bool, bool]] = []
+        out: list[tuple] = []
         with self.store.update() as state:
             AttentionStore.prune(state, now)
             quiet_hours = self._quiet_hours(now)
@@ -254,6 +311,8 @@ class Attention:
                 if item.kind == "alert":
                     state["firing"][item.ref] = item.to_json()
                 choice = decide(item, sit)
+                if item.level != "bike" and item.topic in state["muted"] and choice != "drop":
+                    choice = "digest"    # "silence it" (M11 part D)
                 if item.kind == "news" or choice == "digest":
                     state["digest"].append(item.to_json())
                 if choice == "now":
@@ -270,7 +329,7 @@ class Attention:
                 rest = [i for i in now_items if i.level != "bike"]
                 for group, interrupt in ((bike, False), (rest, True)):
                     if group:
-                        out.append((combine(group), True, interrupt))
+                        out.append((combine(group), True, interrupt, group, group is bike))
                         for i in group:
                             state["announced"][i.key] = now
 
@@ -287,7 +346,7 @@ class Attention:
                 firing_keys = {f["key"] for f in state["firing"].values()}
                 text = welcome_back(log_items, firing_keys)
                 if text:
-                    out.append((text, False, False))
+                    out.append((text, False, False, log_items, False))
                 for i in log_items:
                     state["announced"][i.key] = now
             elif home and self._welcome_at is None and state["away"]:
@@ -299,7 +358,7 @@ class Attention:
             free = home and not quiet and not sit.dnd and not sit.in_session
             overdue = any(now - p.created >= s.max_hold_s for p in pending)
             if pending and free and (self._break or overdue):
-                out.append((combine(pending), False, False))
+                out.append((combine(pending), False, False, pending, False))
                 for p in pending:
                     state["announced"][p.key] = now
                 state["pending"] = []
@@ -347,6 +406,12 @@ class Attention:
         state["away"] = [p for p in state["away"] if not p.get("read")]
 
 
+def _stop(text: str) -> str:
+    """A full stop at the end, the first letter left as it is."""
+    text = " ".join(str(text).split())
+    return text if not text or text[-1] in ".!?" else text + "."
+
+
 def _duration(minutes: float) -> str:
     minutes = int(round(minutes))
     if minutes % 60 == 0:
@@ -355,7 +420,7 @@ def _duration(minutes: float) -> str:
     return f"{minutes} minutes"
 
 
-def build_attention(config, *, voder=None, notify=None, busy=lambda: False):
+def build_attention(config, *, voder=None, notify=None, busy=lambda: False, rooms=None):
     """The loop, its speaker and its hooks listener, from config — or None
     when ``[attention] enabled`` is off. ``(attention, hooks)``."""
     import socket
@@ -376,6 +441,7 @@ def build_attention(config, *, voder=None, notify=None, busy=lambda: False):
     speaker = Announcer(
         ha=home, voder=voder, audio_dir=directory / "audio", public_url=config.attention.public_url,
         speaker_entity=config.home.speaker, volume=config.home.announce_volume, notify=notify,
+        rooms=rooms, room_speakers=config.home.room_speakers,
     )
     attention = Attention(
         AttentionSettings.from_config(config),

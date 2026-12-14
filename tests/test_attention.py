@@ -108,9 +108,12 @@ class FakeSpeaker:
 
     def __init__(self):
         self.said = []
+        #: M11 part D: was it for every room (the bike)?
+        self.everywhere = []
 
-    async def say(self, text, *, watch=False):
+    async def say(self, text, *, watch=False, everywhere=False):
         self.said.append((text, watch))
+        self.everywhere.append(everywhere)
         return ["nest"] + (["watch"] if watch else [])
 
 

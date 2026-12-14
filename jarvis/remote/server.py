@@ -150,6 +150,9 @@ class DeviceSession:
     upload: asyncio.Future | None = None
     #: M11: a request made while another room held the floor, waiting for it
     waiting: asyncio.Task | None = None
+    #: M11 part D: after an announcement in this room, what it hears until
+    #: then is taken as addressed ("explain it" needs no name)
+    follow_up_until: float = float("-inf")
 
 
 @dataclass(frozen=True)
@@ -255,6 +258,10 @@ FLOOR_WAIT_S = 90.0
 
 #: what a room hears when another holds the floor
 ONE_MOMENT = "One moment, sir."
+#: M11 part D: the room the owner is in is the last one spoken to, for this long
+ROOM_STALE_S = 30 * 60.0
+#: and after an announcement there, how long it is heard without the name
+FOLLOW_UP_S = 10.0
 
 
 def _words(text: str) -> str:
@@ -742,6 +749,8 @@ class RemoteServer:
         #: what was said to JARVIS lately: (device, words, when), to recognise
         #: the same words arriving from a second room
         self._said: deque = deque(maxlen=8)
+        #: M11 part D: device -> when it was last spoken to (`owner_room`)
+        self._heard: dict[str, float] = {}
         #: client key -> when it may try again, and how many times it has failed
         self._backoff: dict[str, float] = {}
         self._failures: dict[str, int] = {}
@@ -1479,7 +1488,9 @@ class RemoteServer:
             # this room's conversation counts (M11): another room's open
             # window must not let this one skip the name.
             conversation=(self._holds_floor(session) and self.link.conversation)
-            or session.window.held,
+            or session.window.held
+            # M11 part D: JARVIS just announced something in this room
+            or self._now() < session.follow_up_until,
         )
         if woke and routed.kind == "dropped":
             log.info("woke on %s but not addressed (a false wake?): %r",
@@ -1507,6 +1518,7 @@ class RemoteServer:
                 return
             connection = session.connection
         self._said.append((session.connection.device_id, _words(text), time.monotonic()))
+        self._heard[session.connection.device_id] = self._now()
 
         if routed.bare:
             # The name on its own. Nothing to hold and nothing to merge it
@@ -1650,6 +1662,73 @@ class RemoteServer:
             await connection.send(
                 P.speech(f"a{self._aside_seq}", 0, line, P.encode_pcm(pcm), rate, True)
             )
+
+    # -- where the owner is, and announcing there (M11 part D) ------------
+
+    @staticmethod
+    def _now() -> float:
+        return time.monotonic()
+
+    def rooms(self) -> list[str]:
+        """The connected devices that are rooms: not push-to-talk, which is
+        something carried (the watch), not somewhere."""
+        return [d for d, s in self.sessions.items() if s.mode != Mode.PUSHTOTALK]
+
+    def owner_room(self) -> str | None:
+        """The room last spoken to, if that was within ``ROOM_STALE_S`` and it
+        is still connected. None: nobody knows."""
+        now, rooms = self._now(), set(self.rooms())
+        heard = [(t, d) for d, t in self._heard.items() if d in rooms and now - t < ROOM_STALE_S]
+        return max(heard)[1] if heard else None
+
+    def _room_session(self, device_id: str) -> DeviceSession | None:
+        session = self.sessions.get(device_id)
+        if session is None or session.mode == Mode.PUSHTOTALK:
+            return None
+        return session
+
+    async def announce_in(self, device_id: str, text: str) -> bool:
+        """Say an announcement on that room's own edge, then hear the answer
+        without the name. False (said nowhere) when it is not connected,
+        cannot speak, or is in a conversation: the caller uses a speaker."""
+        session = self._room_session(device_id)
+        voder = self.link.voder
+        if session is None or not session.connection.speech_on \
+                or not getattr(voder, "available", False):
+            return False
+        if self._holds_floor(session) and not self.link.floor_free:
+            return False  # JARVIS is talking to this room already
+        try:
+            out = await asyncio.to_thread(voder.speak_or_none, text)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not announce in %s: %s", device_id, exc)
+            return False
+        if out is None:
+            return False
+        pcm, rate = out
+        connection = session.connection
+        self._aside_seq += 1
+        await connection.send(P.text(text))
+        await connection.send(P.speech(f"a{self._aside_seq}", 0, text, P.encode_pcm(pcm), rate, True))
+        await self._listen(session, FOLLOW_UP_S, after_s=len(pcm) / max(1, rate))
+        log.info("announced in %s: %r", device_id, text[:80])
+        return True
+
+    async def listen_in(self, device_id: str, seconds: float = FOLLOW_UP_S) -> bool:
+        """The announcement was said on the room's speaker (the Nest): open
+        the room's edge for the answer."""
+        session = self._room_session(device_id)
+        if session is None:
+            return False
+        await self._listen(session, seconds)
+        return True
+
+    async def _listen(self, session: DeviceSession, seconds: float, *, after_s: float = 0.0) -> None:
+        # The brain's side of the window allows for the line still playing
+        # and the answer's transcription; the edge opens its own gate only
+        # once the line has played.
+        session.follow_up_until = self._now() + after_s + seconds + 2.0
+        await session.connection.send(P.event("listen", {"seconds": seconds}))
 
     async def _hold_loop(self, session: DeviceSession) -> None:
         """One timer per connection: wait exactly as long as the window says it

@@ -49,18 +49,20 @@ def items_from_alertmanager(payload: dict, *, now: float) -> list[Item]:
         if not fingerprint:
             continue
         summary = str(annotations.get("summary") or _humanise(str(labels.get("alertname", "an alert"))))
+        detail = str(annotations.get("description") or "").strip()
+        topic = f"alert:{labels.get('alertname', '')}"
         firing_key = f"alert:{fingerprint}:{starts}"
         level = level_of_alert(labels)
         if a.get("status") == "resolved":
             items.append(Item(
                 key=f"resolved:{fingerprint}:{starts}", kind="resolved", level="break",
                 line=f"That has cleared, sir: {lower_first(summary)}.", title=summary,
-                created=now, ref=firing_key,
+                created=now, ref=firing_key, topic=topic,
             ))
         else:
             items.append(Item(
                 key=firing_key, kind="alert", level=level, line=_alert_line(level, summary),
-                title=summary, created=now, ref=fingerprint,
+                title=summary, created=now, ref=fingerprint, detail=detail, topic=topic,
             ))
     return items
 
@@ -83,7 +85,22 @@ def item_from_story(story: dict, *, now: float) -> Item:
         key=f"news:{story.get('id')}:{severity}", kind="news", level=level, line=line,
         title=headline, created=now, ref=str(story.get("id")),
         read=bool(story.get("read_at")), servers=servers,
+        detail=_story_detail(story),
+        topic=f"news:{story.get('product') or story.get('id')}",
     )
+
+
+def _story_detail(story: dict) -> str:
+    """What "explain it" says about a story: cybernews's own summary, and the
+    CVEs it is tracked under."""
+    parts = []
+    summary = str(story.get("summary") or "").strip()
+    if summary:
+        parts.append(sentence(summary))
+    cves = [str(c) for c in story.get("cves") or []][:3]
+    if cves:
+        parts.append(f"It is tracked as {and_list(cves)}.")
+    return " ".join(parts)
 
 
 class CybernewsFeed:

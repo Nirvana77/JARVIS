@@ -37,6 +37,10 @@ class Item:
     ref: str = ""
     read: bool = False
     servers: tuple[str, ...] = field(default_factory=tuple)
+    #: M11 part D: what "explain it" says (an alert's description, a story's
+    #: summary), and what "silence it" mutes (the alert name, the product)
+    detail: str = ""
+    topic: str = ""
 
     def to_json(self) -> dict:
         data = asdict(self)
@@ -47,7 +51,8 @@ class Item:
     def from_json(cls, data: dict) -> "Item":
         data = dict(data)
         data["servers"] = tuple(data.get("servers") or ())
-        return cls(**data)
+        known = cls.__dataclass_fields__
+        return cls(**{k: v for k, v in data.items() if k in known})
 
 
 @dataclass(frozen=True)

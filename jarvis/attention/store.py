@@ -32,6 +32,8 @@ def _empty() -> dict:
     return {
         "lease": {}, "inbox": [], "announced": {}, "pending": [], "away": [], "firing": {},
         "digest": [], "interrupts": [], "quiet_until": 0.0, "news_cursor": None,
+        # M11 part D: what was said last ("explain it"), and topics silenced
+        "last_said": None, "muted": {},
     }
 
 
@@ -89,3 +91,4 @@ class AttentionStore:
         state["announced"] = {k: t for k, t in state["announced"].items() if now - float(t) < KEEP_S}
         state["digest"] = [d for d in state["digest"] if now - float(d.get("created", 0)) < DIGEST_KEEP_S]
         state["interrupts"] = [t for t in state["interrupts"] if now - float(t) < 3600.0]
+        state["muted"] = {k: t for k, t in (state.get("muted") or {}).items() if float(t) > now}

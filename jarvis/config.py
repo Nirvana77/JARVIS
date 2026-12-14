@@ -468,6 +468,10 @@ class HomeConfig:
     media_players: tuple[str, ...] = ()
     #: the Music Assistant player announcements are played on; "" = the watch only
     speaker: str = ""
+    #: M11 part D: a room (an edge's device id) -> the speaker in that room.
+    #: An announcement in that room plays there, then the edge listens; a
+    #: room not named here is spoken to on its own edge.
+    room_speakers: dict[str, str] = field(default_factory=dict)
     announce_volume: int = 60
     poll_s: float = 10.0
 
@@ -733,6 +737,13 @@ def _attention_config(raw: dict) -> AttentionConfig:
     )
 
 
+def _room_speakers(value) -> dict[str, str]:
+    if not isinstance(value, dict):
+        log.warning("config.toml: [home] room_speakers must be a table (room = entity); ignored")
+        return {}
+    return {str(k): str(v) for k, v in value.items() if v}
+
+
 def _home_config(raw: dict) -> HomeConfig:
     d = HomeConfig()
     return HomeConfig(
@@ -743,6 +754,7 @@ def _home_config(raw: dict) -> HomeConfig:
         dnd_entity=str(raw.get("dnd_entity", d.dnd_entity)),
         media_players=tuple(str(m) for m in raw.get("media_players", d.media_players)),
         speaker=str(raw.get("speaker", d.speaker)),
+        room_speakers=_room_speakers(raw.get("room_speakers", {})),
         announce_volume=min(100, max(1, int(raw.get("announce_volume", d.announce_volume)))),
         poll_s=max(1.0, float(raw.get("poll_s", d.poll_s))),
     )

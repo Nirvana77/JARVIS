@@ -442,6 +442,7 @@ def run_server_mode(config: Config) -> int:
     attention, hooks = build_attention(
         config, voder=link.voder, notify=server.notify,
         busy=lambda: bool(built) and built[0].in_session,
+        rooms=server,   # M11 part D: said in the room you are in
     )
     orchestrator = build_server_orchestrator(config, link, edges=server.edges, attention=attention)
     built.append(orchestrator)
