@@ -21,7 +21,11 @@ mode           what reaches JARVIS
 ``always``     everything said
 ``pushtotalk`` only what is said while the button is held — the hold *is*
                the address, and the mic is off the rest of the time
-``ignore``     nothing (input paused); the edge still listens and discards
+``ignore``     nothing (input paused); the edge still listens and discards,
+               until JARVIS is called on purpose: the edge's wake word, a
+               push-to-talk hold, or (on an edge with neither) the name.
+               That call ends the pause and is answered. There is no
+               "resume" phrase (the owner, 2026-12-14).
 =============  ==========================================================
 
 The hold window (decision 6) is the other half: the segmenter closes after
@@ -183,8 +187,9 @@ _TARGETS = {
 _MODE_COMMANDS: list[tuple[str, re.Pattern]] = [
     (Mode.IGNORE, re.compile(rf"^(?:{_VERB} )?(?:pause|stop|mute) (?:the )?{_NOUN}$")),
     (Mode.IGNORE, re.compile(r"^(?:stop|quit) listening$")),
-    ("previous", re.compile(rf"^(?:{_VERB} )?(?:continue|resume|unpause) (?:the )?{_NOUN}$")),
-    ("previous", re.compile(r"^(?:start|continue) listening$")),
+    # No "resume"/"continue input": the owner, 2026-12-14, "have only the
+    # wake word as the true thing". A pause ends with a deliberate call
+    # (`route`'s ``deliberate``, or the name), and that call is answered.
 ]
 for _mode, _target in _TARGETS.items():
     _MODE_COMMANDS += [
@@ -252,9 +257,10 @@ def match_mic_command(text: str, names=NAMES) -> dict | None:
 def apply_mode_command(to: str, mode: str, previous_mode: str | None) -> tuple[str, str | None]:
     """Apply a mode command. Returns ``(mode, previous_mode)``.
 
-    "Continue" restores what was in use before the pause rather than a fixed
-    default: pausing while in push-to-talk and resuming into ByName would
-    silently open a microphone the user had closed.
+    ``"previous"`` (a pause ended by a deliberate call, ``Routed.resume``)
+    restores what was in use before the pause rather than a fixed default:
+    pausing while in push-to-talk and resuming into ByName would silently open
+    a microphone the user had closed.
     """
     if to == "previous":
         back = previous_mode if is_mode(previous_mode) and previous_mode != Mode.IGNORE else DEFAULT_MODE
@@ -288,6 +294,9 @@ class Routed:
     addressed: bool = False
     #: kind="jarvis": the name with nothing after it — a call, not a command
     bare: bool = False
+    #: kind="jarvis": it ended a pause; the caller restores the mode from
+    #: before the pause, then handles it as any other call
+    resume: bool = False
     #: kind="mode": a mode, or "previous"
     to: str | None = None
     #: kind="mic"
@@ -296,16 +305,25 @@ class Routed:
     reason: str | None = None
 
 
+#: what a wake phrase looks like when Whisper misheard the name in it
+_MISHEARD_WAKE = re.compile(r"^(?:hey|hi|okay|ok|a)\s+[\w'-]+[,.!?]?\s+", re.I)
+
+
 def route(
     text: str,
     *,
     mode: str = DEFAULT_MODE,
     names=NAMES,
     conversation: bool = False,
+    deliberate: bool = False,
 ) -> Routed:
     """Classify one transcript. ``conversation`` is the orchestrator's follow-up
     window (or an ``_ask`` prompt) being open, which lets ByName accept the next
-    utterance without the name — it never applies in Ignore or PushToTalk."""
+    utterance without the name — it never applies in Ignore or PushToTalk.
+
+    ``deliberate``: JARVIS was called on purpose whatever the transcript says,
+    the edge's wake word fired in this segment or it came from a push-to-talk
+    hold. In Ignore that, or the name, ends the pause."""
     raw = (text or "").strip()
     if not raw:
         return Routed("empty")
@@ -322,10 +340,18 @@ def route(
         return Routed("mic", on=mic["on"])
 
     # 2. The gate.
-    if mode == Mode.IGNORE:
-        return Routed("dropped", reason="paused")
-
     stripped = strip_address(raw, names)
+    if mode == Mode.IGNORE:
+        if not deliberate and stripped is None:
+            return Routed("dropped", reason="paused")
+        # Called on purpose: the pause is over, and this is the request.
+        if stripped is None:
+            # The wake word fired but Whisper missed the name ("Hey Travis,
+            # …"): the first "hey <word>" is the wake phrase, not the request
+            text = _MISHEARD_WAKE.sub("", raw, count=1).strip() or raw
+            return Routed("jarvis", text=text, addressed=False, bare=False, resume=True)
+        return Routed("jarvis", text=stripped, addressed=True, bare=not stripped, resume=True)
+
     if stripped is not None:
         # The name on its own is a call with nothing after it. Marked as such so
         # the caller can answer at once ("yes?") rather than send an empty

@@ -125,9 +125,11 @@ def test_pushtotalk_admits_what_is_said_while_the_button_is_held():
     assert route("Jarvis, open github", mode=Mode.PUSHTOTALK).text == "open github"
 
 
-def test_ignore_admits_nothing():
-    assert route("Jarvis, open github", mode=Mode.IGNORE).kind == "dropped"
+def test_ignore_admits_nothing_but_a_call():
+    # was: "Jarvis, open github" dropped too. The owner, 2026-12-14: a call
+    # by name (or the wake word) ends the pause, there is no resume phrase
     assert route("open github", mode=Mode.IGNORE).reason == "paused"
+    assert route("Jarvis, open github", mode=Mode.IGNORE).resume
 
 
 def test_a_bare_call_is_marked_as_one():
@@ -151,10 +153,6 @@ def test_empty_text_is_neither_admitted_nor_dropped():
         ("pause input", Mode.IGNORE),
         ("Jarvis, pause the input.", Mode.IGNORE),
         ("stop listening", Mode.IGNORE),
-        ("Jarvis, continue input", "previous"),
-        ("continue the input", "previous"),
-        ("resume input", "previous"),
-        ("start listening", "previous"),
         ("Jarvis, change input to always", Mode.ALWAYS),
         ("change the input to always", Mode.ALWAYS),
         ("switch to always", Mode.ALWAYS),
@@ -183,6 +181,16 @@ def test_a_sentence_about_the_modes_is_not_a_mode_command(said):
     assert match_mode_command(said) is None
 
 
+@pytest.mark.parametrize("said", [
+    "resume input", "Jarvis, continue input", "continue the input", "unpause input",
+    "start listening", "continue listening",
+])
+def test_there_is_no_resume_command(said):
+    """The owner, 2026-12-14: the wake word is the way out of a pause, and
+    there is no phrase for it any more."""
+    assert match_mode_command(said) is None
+
+
 @pytest.mark.parametrize("mode", [Mode.IGNORE, Mode.BYNAME, Mode.ALWAYS, Mode.PUSHTOTALK])
 def test_mode_commands_are_matched_before_the_gate_in_every_mode(mode):
     """A safety property, not a convenience: there must be no state the user
@@ -190,8 +198,52 @@ def test_mode_commands_are_matched_before_the_gate_in_every_mode(mode):
     out = route("Jarvis, change input to always", mode=mode)
     assert out.kind == "mode"
     assert out.to == Mode.ALWAYS
-    # and, crucially, while paused
-    assert route("continue input", mode=Mode.IGNORE).kind == "mode"
+    # and, crucially, while paused: the way out is the wake word (below)
+    assert route("Jarvis, change input to always", mode=Mode.IGNORE).kind == "mode"
+
+
+# -- a pause ends with the wake word ---------------------------------------
+#
+# The owner, 2026-12-14: "remove the resume input keyword completely and have
+# only the wake word as the true thing". A deliberate call ends a pause and is
+# answered in the same breath: the edge's wake word (``deliberate``, the
+# transcript may have missed the name), a push-to-talk hold (likewise), or,
+# on an edge with neither, the name itself.
+
+
+def test_the_wake_word_ends_a_pause_and_is_answered():
+    out = route("Hey Jarvis, search black holes", mode=Mode.IGNORE, deliberate=True)
+    assert out.kind == "jarvis" and out.resume
+    assert out.text == "search black holes"
+
+
+def test_the_wake_word_counts_even_when_the_name_was_misheard():
+    out = route("Hey Travis, search black holes", mode=Mode.IGNORE, deliberate=True)
+    assert out.kind == "jarvis" and out.resume
+    assert out.text == "search black holes", "the wake phrase, misheard, is not the request"
+
+
+def test_without_a_wake_word_the_name_ends_a_pause():
+    out = route("Jarvis, what time is it", mode=Mode.IGNORE)
+    assert out.kind == "jarvis" and out.resume and out.text == "what time is it"
+
+
+def test_the_name_alone_ends_a_pause_and_is_a_bare_call():
+    out = route("Hey Jarvis", mode=Mode.IGNORE, deliberate=True)
+    assert out.kind == "jarvis" and out.resume and out.bare
+
+
+def test_anything_else_while_paused_is_still_dropped():
+    out = route("what time is it", mode=Mode.IGNORE)
+    assert out.kind == "dropped" and out.reason == "paused"
+
+
+def test_pausing_still_works():
+    assert route("Hey Jarvis, pause input", mode=Mode.BYNAME, deliberate=True).to == Mode.IGNORE
+
+
+def test_outside_a_pause_nothing_resumes():
+    assert not route("Jarvis, search black holes", mode=Mode.BYNAME).resume
 
 
 def test_pause_then_continue_restores_push_to_talk():

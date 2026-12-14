@@ -85,10 +85,10 @@ AVG_LOGPROB_MIN = -1.0
 #: exactly, the matcher in ``jarvis/remote/addressing.py`` cannot help however
 #: good it is. Kept to the vocabulary, with no instructions in it: a longer
 #: prompt starts appearing in the output of unrelated speech.
-DEFAULT_HINT = (
-    "Jarvis. Hey Jarvis. Pause input. Continue input. "
-    "Change input to always, by name, or push to talk. Turn off the mic."
-)
+#: Whisper's initial prompt. Only the name: on quiet or unclear audio Whisper
+#: can write the prompt out as the transcript, and with "Pause input." in it
+#: the laptop "heard" pause input three times on 2026-12-14 and went deaf.
+DEFAULT_HINT = "Jarvis. Hey Jarvis."
 
 
 def _preload_cuda_libraries():

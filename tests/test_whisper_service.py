@@ -259,14 +259,14 @@ def test_the_cuda_hint_names_the_missing_wheels(whisper_service, message, expect
     assert "pip install" in hint
 
 
-def test_the_vocabulary_hint_names_jarvis_and_the_mode_commands(whisper_service):
-    """Whisper is worst at two-word fragments with no sentence around them, and
-    a mode command that is not transcribed exactly cannot be matched however
-    good the matcher is."""
+def test_the_vocabulary_hint_names_jarvis_but_no_command_to_hallucinate(whisper_service):
+    """The hint is Whisper's initial prompt, and on quiet or unclear audio
+    Whisper can write the prompt out as the transcript. With "Pause input."
+    in it, the laptop "heard" pause input three times on 2026-12-14 and went
+    deaf. The name is worth the bias; a command that pauses JARVIS is not."""
     hint = whisper_service.DEFAULT_HINT.lower()
     assert "jarvis" in hint
-    assert "pause input" in hint and "continue input" in hint
-    assert "push to talk" in hint
+    assert "pause input" not in hint and "continue input" not in hint
 
 
 # -- the whisper client ----------------------------------------------------

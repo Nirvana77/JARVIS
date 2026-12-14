@@ -242,12 +242,12 @@ class FakeEdge:
             await self.expect("ready")
         return ready
 
-    async def say(self, ms=800):
+    async def say(self, ms=800, woke=False):
         """One segment of (fake) speech; what it 'says' is the transcriber's
-        next canned line."""
+        next canned line. ``woke``: the edge's wake word fired in it."""
         pcm = P.encode_pcm(np.zeros(int(16000 * ms / 1000), dtype=np.int16))
         await self.send(P.speaking(True))
-        await self.send(P.audio(pcm, reason="silence", floor_db=-60, peak_db=-20))
+        await self.send(P.audio(pcm, reason="silence", floor_db=-60, peak_db=-20, woke=woke))
         await self.send(P.speaking(False))
 
     async def recv(self, timeout=5.0) -> dict:
