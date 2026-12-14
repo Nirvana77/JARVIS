@@ -3,7 +3,7 @@
 Things that are wrong and not yet fixed, with enough written down that the fix
 doesn't start from zero. Fixed entries move out of here into the milestone
 outcome doc that fixed them (#4, #6, #7, #11, #12, #13 and #15:
-`PRD/steady-ship-outcome.md`; #19: `PRD/milestone-7-learn-from-every-turn-outcome.md`; #16: `PRD/voice-at-source-outcome.md`).
+`PRD/steady-ship-outcome.md`; #19: `PRD/milestone-7-learn-from-every-turn-outcome.md`; #16: `PRD/voice-at-source-outcome.md`; #22: `PRD/milestone-11-jarvis-in-every-room.md`, Status).
 
 ---
 
@@ -369,22 +369,3 @@ It bites when a brain is stopped by hand or by a test script.
 In `run_server_mode`, `loop.add_signal_handler(SIGTERM, …)` doing what Ctrl-C
 does: cancel the main task so the `finally` blocks (services, hooks, attention
 lease) run.
-
-## 22. `tests/test_text_io.py` writes to the checkout's `data/`
-
-Found in M11 (2026-12-13). The two "full pipeline" tests build the real text
-orchestrator from `conftest.py`'s `config` fixture, whose `data_dir` is the
-checkout's `data/`. Each run trains an NLU model into `data/models/nlu/`,
-writes `data/nlu/corpus.sqlite`, appends three turns to
-`data/interactions/local/<day>.jsonl`, and runs the real `search` skill (a
-Wikipedia call). In a fresh worktree that creates a `data/` of its own. In the
-main checkout, where `data/` is the pod's `/app/data`, the interaction log
-would be the pod's too. It has not happened there yet: there is no
-`interactions/local`.
-
-### Fix, when someone takes it
-
-Point those tests' config at `tmp_path` (`dataclasses.replace(config,
-data_dir=tmp_path)`, with the NLU model copied or trained small), as
-CLAUDE.md asks of the knowledge tests, and fake the HTTP client so `search`
-makes no network call.

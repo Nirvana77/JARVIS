@@ -190,6 +190,8 @@ class Edge:
         self._speaking_sent = False
         self._muted_until = 0.0         # echo: ignore the mic until this time
         self._playing_id: str | None = None
+        #: M11 part D: the brain asked to listen once JARVIS's line has played
+        self._listen_after: float | None = None
         self._button = None
         self._failures = 0
         self._reported_offline_at = 0.0
@@ -377,8 +379,7 @@ class Edge:
             self._muted_until = time.monotonic() + _ECHO_TAIL_S
             self.segmenter.reset()
             self._speaking_sent = False
-            if self.wake is not None:
-                self.wake.activity()  # the follow-up window runs from here
+            self._after_playback()
             if not finished:
                 self._playing_id = None
                 continue
@@ -387,6 +388,27 @@ class Edge:
                 self._playing_id = None
             else:
                 await asyncio.sleep(_PART_GAP_S)
+
+    def _after_playback(self) -> None:
+        """A line of JARVIS's has played: the follow-up window runs from here,
+        and a ``listen`` the brain sent with it opens the gate now."""
+        if self.wake is None:
+            return
+        self.wake.activity()
+        if self._listen_after is not None and (self._speech is None or self._speech.empty()):
+            self._open_to_listen(self._listen_after)
+
+    def _open_to_listen(self, seconds: float) -> None:
+        self._listen_after = None
+        if self.wake is None or self.ptt:
+            return
+        self.wake.listen(seconds)
+        log.info("listening for %.0f s without the wake word (the brain asked)", seconds)
+        if self.edge.wake_earcon and self._speech is not None:
+            self._speech.put_nowait(
+                {"local": "wake", "pcm": _earcon(self.options.sample_rate, _WAKE_HZ),
+                 "sample_rate": self.options.sample_rate}
+            )
 
     def _report_offline(self, exc: Exception) -> None:
         """Say why we are not connected — once when it starts, then rarely.
@@ -466,6 +488,16 @@ class Edge:
             elif kinds == "mic" and isinstance(data.get("on"), bool):
                 self.mic_wanted = data["on"]
                 self.apply_mic_state()
+            elif kinds == "listen" and self.wake is not None and not self.ptt:
+                # M11 part D: JARVIS announced something in this room. If its
+                # line is still queued or playing, wait for it to end.
+                seconds = float(data.get("seconds") or 0.0)
+                busy = self._playing_id is not None or (
+                    self._speech is not None and not self._speech.empty())
+                if busy:
+                    self._listen_after = seconds
+                else:
+                    self._open_to_listen(seconds)
             elif kinds == "modeChanged" and data.get("mode"):
                 self.mode = data["mode"]
                 self.apply_mic_state()

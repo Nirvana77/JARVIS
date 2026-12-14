@@ -46,7 +46,11 @@ merged and its worktree removed.
 3. **A real alarm-stack alert:** the path is proven with a test alert; the
    next real one is the real test. Check the brain's log for `attention: said`.
 
-### 2. Build next: M11 part D, alerts that follow you (recommended)
+### 2. ~~M11 part D, alerts that follow you~~: built 2026-12-14 (branch `m11-follow`)
+
+See M11 Status. Known issue #22 was fixed first, on the same branch.
+
+#### What the plan said
 
 Announcements are said in the room the owner is in (the last edge woken; later
 the camera), on the laptop at the bench rather than always on the Nest. After
@@ -80,10 +84,7 @@ server (8).
 
 ### 6. Small fixes, any time (about half an hour each)
 
-- **Known issue #22:** `tests/test_text_io.py` trains a model, writes the
-  interaction log and calls Wikipedia in the checkout's `data/`. **Fix this
-  before anyone runs the suite in the main checkout**, where `data/` is the
-  pod's.
+- ~~Known issue #22~~: fixed 2026-12-14 (branch `m11-follow`).
 - **Known issue #21:** `serve` has no SIGTERM handler, so `kill` orphans its
   whisper and voder.
 

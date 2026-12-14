@@ -24,6 +24,11 @@ place so they can be read and tested without a sound card:
   then the brain's own window, and its ``standby``, decide when a
   conversation is over, and the edge never keeps it alive by itself.
 - The brain saying ``standby`` (its conversation is over) closes it at once.
+- The brain may open it for a moment (M11 part D): right after JARVIS
+  announced something in this room, so "explain it" needs no wake word.
+  ``listen`` is capped at ``LISTEN_MAX_S``, so the brain can never hold a
+  room's microphone open; and the edge chimes when it opens, as it does for
+  the wake word.
 
 The gate decides, the edge does the sending. No threads, no model imports:
 the scorer is anything with ``score(chunk) -> float`` and ``reset()``.
@@ -37,6 +42,9 @@ import numpy as np
 
 #: openWakeWord's frame: 80 ms at 16 kHz.
 CHUNK = 1280
+
+#: the longest the brain can open the gate for, after an announcement
+LISTEN_MAX_S = 15.0
 
 
 class WakeGate:
@@ -149,6 +157,12 @@ class WakeGate:
         now = self.clock()
         if now < self._open_until or now - self._last_sent <= self.answer_s:
             self._open_until = max(self._open_until, now + self.follow_s)
+
+    def listen(self, seconds: float) -> None:
+        """The brain asks: JARVIS just announced something here, so take the
+        answer without the wake word, for at most ``LISTEN_MAX_S``."""
+        seconds = max(0.0, min(float(seconds), LISTEN_MAX_S))
+        self._open_until = max(self._open_until, self.clock() + seconds)
 
     def close(self) -> None:
         """The brain's conversation is over."""

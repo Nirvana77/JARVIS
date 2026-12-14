@@ -243,6 +243,51 @@ far end of the room, and it worked.** Reach the laptop as
 kevin-ai's Twingate connector (a restart of the connector drops it for one
 reconnect).
 
+**Known issue #22, fixed (2026-12-14), before part D.** The two full-pipeline
+tests in `tests/test_text_io.py` ran on the checkout's own `data/` (on the
+owner's machine, the pod's): they trained the NLU there, appended to the
+interaction log and called Wikipedia. They now use a tmp data dir with a
+model trained once per module, and a faked `search`. A third test checks that
+a conversation writes only under the test's data dir. With that, the suite
+is safe in a worktree that links the real `data/`.
+
+**Part D built** (2026-12-14) on branch `m11-follow`: alerts follow you.
+
+- **The room** is the last edge spoken to (an addressed turn), for 30 min
+  (`RemoteServer.owner_room`, `ROOM_STALE_S`). A push-to-talk device (the
+  watch) is something carried, not a room; a device that went away is no
+  room. The Fedora PC's "in use" signal from the plan is not built: the
+  Fedora PC is going offline.
+- **Where it is said** (`Announcer`): the room's speaker when `[home]
+  room_speakers` names one (the living room: the Nest, the owner's default
+  in M9), otherwise the room's own edge (`announce_in`, refused if JARVIS is
+  mid-conversation there). No room known, or the room cannot take it: the
+  default speaker, as M9 did. The motorcycle alarm goes to every speaker
+  once, every room without one, and the watch.
+- **The follow-up**: after an announcement the room's edge gets a `listen`
+  event and opens its wake gate for `FOLLOW_UP_S` (10 s; the edge caps it at
+  `LISTEN_MAX_S`, 15 s, and chimes, so the brain can never hold a room's mic
+  open quietly). When the line was said on the edge itself, the gate opens
+  only once it has played. The brain takes what that room says until then
+  as addressed.
+- **What to say then**: two new skills. `explain_that` ("explain it", "tell
+  me more", "what does that mean") says what the source said: an alert's
+  `description` annotation, cybernews's summary and CVEs. Nothing is made
+  up and Claude is not asked. `silence_that` ("silence it", "mute that")
+  keeps that alert name or product to itself for 24 h; it still goes to the
+  digest, and the motorcycle alarm cannot be silenced. Both are about what
+  was said in the last 15 minutes (`last_said` in the shared state).
+- Not done: cybernews's own CVE explanation (`/explain`, made by Ollama)
+  behind "explain it". The summary is what `/api/stories` carries; the CVE
+  explanation needs a JSON endpoint in cybernews first.
+
+Tests: `tests/test_follow_you.py` (30). Suite: 1431 passed, 2 skipped. The
+text dry-run on a freshly trained model (tmp data dir): "explain it", "tell
+me more about that" and "what does that mean" → `explain_that`; "silence
+that alert" and "mute that" → `silence_that`; "not now", "be quiet for an
+hour", "you can talk again" still → `quiet_time`; threads 1 before and
+after.
+
 ## Spike first (half a day, on the laptop)
 
 - Run today's edge on the laptop against the dev brain: does the mic work
