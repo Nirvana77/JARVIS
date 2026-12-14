@@ -342,3 +342,20 @@ Dry-run on the real machines (CLAUDE.md step 4):
 4. **In the living room, who speaks when JARVIS speaks first**: the Nest (the
    better speaker, pauses your music) or the laptop? Answers to "Hey Jarvis"
    always come from the laptop.
+
+### Part D, live (2026-12-14): the laptop answered the Nest
+
+First live run: the welcome-back line and a security story were announced
+back to back on the Nest. Music Assistant's `play_announcement` returns once
+the line has played, so the first line's window opened on time, but the
+second line then played into it. The laptop heard "security story about
+Microsoft 365", took it as an answer, and said the security news itself.
+Fixed on `m11-echo`:
+
+- `RemoteServer.speaking_in(room, text)`: the announcer calls it before the
+  room's speaker plays a line. It shuts the room's follow-up window until
+  `listen_in`, and keeps the text for two minutes.
+- `is_echo`: in the window, a transcript made mostly (60 %, at least three
+  words) of a recent announcement's words is the speaker heard back, not an
+  answer. "Explain it" and "silence that story" share a word at most. The
+  name still works as always.

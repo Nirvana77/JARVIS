@@ -117,6 +117,11 @@ def config(tmp_path, **kw):
 NLU = FakeNLU({
     "search black holes": ("search", 0.9),
     "explain it": ("explain_that", 0.9),
+    # the Nest, heard back by the laptop (the echo tests): a real skill, so
+    # admitting it would show up as a call
+    "Security story about Microsoft Microsoft 365.": ("security_news", 0.9),
+    "Security story about Microsoft Microsoft 365": ("security_news", 0.9),
+    "a high security story about Microsoft": ("security_news", 0.9),
 })
 
 
@@ -273,6 +278,91 @@ def test_listen_in_opens_the_room_after_the_nest_said_it(tmp_path):
     run(scenario())
 
 
+MSFT = "Sir, a high security story about Microsoft: Microsoft 365 flaw enables brand spoofing in phishing."
+
+
+def test_the_rooms_window_is_closed_while_its_speaker_talks(tmp_path):
+    async def scenario():
+        brain = await Brain(config(tmp_path), nlu=NLU,
+                            transcriber=FakeTranscriber("explain it")).start()
+        try:
+            async with device(brain, ROOM, ROOM_TOKEN) as room:
+                assert await brain.server.listen_in(ROOM)
+                await room.expect("event")
+                brain.server.speaking_in(ROOM, MSFT)      # the next one starts
+                await room.say()
+                await room.quiet(0.6)
+                assert brain.registry.calls == []
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_the_announcement_heard_back_is_not_an_answer(tmp_path):
+    """What the laptop heard of the Nest, word for word from the live log."""
+    async def scenario():
+        brain = await Brain(config(tmp_path), nlu=NLU,
+                            transcriber=FakeTranscriber("Security story about Microsoft Microsoft 365.")).start()
+        try:
+            async with device(brain, ROOM, ROOM_TOKEN) as room:
+                brain.server.speaking_in(ROOM, MSFT)
+                assert await brain.server.listen_in(ROOM)
+                await room.expect("event")
+                await room.say()
+                await room.quiet(0.6)
+                assert brain.registry.calls == []
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_an_answer_after_an_announcement_still_gets_through(tmp_path):
+    async def scenario():
+        brain = await Brain(config(tmp_path), nlu=NLU,
+                            transcriber=FakeTranscriber("explain it")).start()
+        try:
+            async with device(brain, ROOM, ROOM_TOKEN) as room:
+                brain.server.speaking_in(ROOM, MSFT)
+                assert await brain.server.listen_in(ROOM)
+                await room.expect("event")
+                await room.say()
+                await answered(room)
+                assert [c[0] for c in brain.registry.calls] == ["explain_that"]
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_said_on_the_edge_it_is_not_an_answer_either(tmp_path):
+    async def scenario():
+        brain = await Brain(config(tmp_path), nlu=NLU,
+                            transcriber=FakeTranscriber("a high security story about Microsoft")).start()
+        try:
+            async with device(brain, ROOM, ROOM_TOKEN) as room:
+                assert await brain.server.announce_in(ROOM, MSFT)
+                await room.expect("event")
+                await room.say()
+                await room.quiet(0.6)
+                assert brain.registry.calls == []
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_echo_needs_most_of_the_words():
+    from jarvis.remote.server import is_echo
+
+    assert is_echo("Security story about Microsoft Microsoft 365.", MSFT)
+    assert not is_echo("explain it", MSFT)
+    assert not is_echo("tell me more about that", MSFT)
+    assert not is_echo("silence that story", MSFT)
+    assert not is_echo("anything", "")
+
+
 def test_a_room_that_is_not_connected_cannot_be_announced_in(tmp_path):
     async def scenario():
         brain = await Brain(config(tmp_path)).start()
@@ -311,6 +401,8 @@ class FakeRooms:
         self.all = list(rooms) or ([room] if room else [])
         self.ok = ok
         self.calls = []
+        #: speaking_in: the room's speaker is about to say this
+        self.spoken = []
 
     def owner_room(self):
         return self.room
@@ -325,6 +417,9 @@ class FakeRooms:
     async def listen_in(self, device_id, seconds=None):
         self.calls.append(("listen", device_id))
         return True
+
+    def speaking_in(self, device_id, text):
+        self.spoken.append((device_id, text, len(self.calls)))
 
 
 def announcer(tmp_path, ha, rooms, **kw):
@@ -343,6 +438,26 @@ def test_in_the_living_room_it_is_the_nest_and_then_the_laptop_listens(tmp_path)
     assert run(ann.say("Sir, an alert.")) == ["nest"]
     assert [c[2]["entity_id"] for c in ha.calls] == [NEST]
     assert rooms.calls == [("listen", ROOM)]
+
+
+def test_the_room_is_told_before_its_speaker_says_it(tmp_path):
+    """Live, 2026-12-14: two announcements back to back; the laptop's window
+    from the first heard the Nest say the second and answered it. The room
+    is told what is about to be said, before it is played, every time."""
+    ha, rooms = FakeHA(), FakeRooms(ROOM)
+    ann = announcer(tmp_path, ha, rooms, room_speakers={ROOM: NEST})
+    run(ann.say("Welcome back, sir."))
+    run(ann.say("Sir, a high security story about Microsoft."))
+    assert rooms.spoken == [(ROOM, "Welcome back, sir.", 0),
+                            (ROOM, "Sir, a high security story about Microsoft.", 1)]
+    assert rooms.calls == [("listen", ROOM), ("listen", ROOM)]
+
+
+def test_the_bike_on_the_rooms_speaker_tells_the_room_too(tmp_path):
+    ha, rooms = FakeHA(), FakeRooms(ROOM, rooms=[ROOM, "office"])
+    ann = announcer(tmp_path, ha, rooms, room_speakers={ROOM: NEST})
+    run(ann.say("Sir, the motorcycle alarm.", everywhere=True))
+    assert [r for r, _, _ in rooms.spoken] == [ROOM]
 
 
 def test_in_a_room_without_a_speaker_it_is_said_on_the_edge(tmp_path):

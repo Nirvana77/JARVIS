@@ -369,3 +369,13 @@ It bites when a brain is stopped by hand or by a test script.
 In `run_server_mode`, `loop.add_signal_handler(SIGTERM, …)` doing what Ctrl-C
 does: cancel the main task so the `finally` blocks (services, hooks, attention
 lease) run.
+
+## 23. `test_retrain_worker_trains_in_a_subprocess` can time out in the full suite
+
+Seen once, 2026-12-14, on branch `m11-echo` (whose change touches neither the
+NLU nor the worker): `retrain worker timed out` in a 6.5-minute full run,
+while the pod on the same machine was busy. The test on its own passed four
+times in a row in under 3 s. The spawned child has to import fastembed and
+load MiniLM before it trains, and under load that can outlast the test's
+wait. Not fixed: either give the wait more room or have the test train
+something cheaper; worth doing if it shows up again.
