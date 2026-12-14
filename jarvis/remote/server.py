@@ -153,6 +153,8 @@ class DeviceSession:
     #: M11 part D: after an announcement in this room, what it hears until
     #: then is taken as addressed ("explain it" needs no name)
     follow_up_until: float = float("-inf")
+    #: what was announced in this room lately: (text, when), to know it again
+    announced: list = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -267,6 +269,27 @@ FOLLOW_UP_S = 10.0
 def _words(text: str) -> str:
     """Two transcripts of one sentence, compared: case and punctuation gone."""
     return " ".join(re.findall(r"[a-z0-9']+", (text or "").lower()))
+
+
+#: an announcement is remembered this long, to know it when the room's mic
+#: hears it back from the speaker
+ANNOUNCED_KEEP_S = 120.0
+
+
+def _content(text: str) -> list[str]:
+    return [w for w in _words(text).split() if len(w) >= 3 or w.isdigit()]
+
+
+def is_echo(heard: str, said: str) -> bool:
+    """``heard`` is mostly ``said``: the room's mic picked up JARVIS's own
+    announcement from the speaker (live, 2026-12-14: the laptop heard the
+    Nest say "a high security story about Microsoft" and answered it). An
+    answer ("explain it", "silence that story") shares a word at most."""
+    words = _content(heard)
+    if len(words) < 3:
+        return False
+    said_words = set(_content(said))
+    return sum(w in said_words for w in words) / len(words) >= 0.6
 
 
 # -- the link --------------------------------------------------------------
@@ -1490,7 +1513,7 @@ class RemoteServer:
             conversation=(self._holds_floor(session) and self.link.conversation)
             or session.window.held
             # M11 part D: JARVIS just announced something in this room
-            or self._now() < session.follow_up_until,
+            or self._following_up(session, text),
         )
         if woke and routed.kind == "dropped":
             log.info("woke on %s but not addressed (a false wake?): %r",
@@ -1707,11 +1730,41 @@ class RemoteServer:
             return False
         pcm, rate = out
         connection = session.connection
+        self._note_announced(session, text)
         self._aside_seq += 1
         await connection.send(P.text(text))
         await connection.send(P.speech(f"a{self._aside_seq}", 0, text, P.encode_pcm(pcm), rate, True))
         await self._listen(session, FOLLOW_UP_S, after_s=len(pcm) / max(1, rate))
         log.info("announced in %s: %r", device_id, text[:80])
+        return True
+
+    def speaking_in(self, device_id: str, text: str) -> None:
+        """The room's own speaker (the Nest) is about to say ``text``. Until
+        ``listen_in`` the room's window is shut: an earlier announcement's
+        window must not take this one, heard by the room's mic, for an
+        answer. And the text is kept, to know it if it is heard anyway."""
+        session = self._room_session(device_id)
+        if session is None:
+            return
+        session.follow_up_until = float("-inf")
+        self._note_announced(session, text)
+
+    def _note_announced(self, session: DeviceSession, text: str) -> None:
+        now = self._now()
+        session.announced = [(t, at) for t, at in session.announced
+                             if now - at < ANNOUNCED_KEEP_S]
+        session.announced.append((text, now))
+
+    def _following_up(self, session: DeviceSession, text: str) -> bool:
+        """The follow-up window is open, and this is not the announcement
+        itself heard back."""
+        if self._now() >= session.follow_up_until:
+            return False
+        for said, _ in session.announced:
+            if is_echo(text, said):
+                log.info("heard the announcement back on %s, not an answer: %r",
+                         session.connection.device_id, text)
+                return False
         return True
 
     async def listen_in(self, device_id: str, seconds: float = FOLLOW_UP_S) -> bool:

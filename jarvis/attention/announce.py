@@ -149,6 +149,8 @@ class Announcer:
                 where.append(room)
                 return
             room = None  # it could not take it: the default speaker, nobody listens
+        if room:
+            self._speaking_in(room, text)
         if await self._on_speaker(text, entity or self.speaker_entity):
             where.append("nest")
             if room:
@@ -157,8 +159,20 @@ class Announcer:
                 except Exception as exc:  # noqa: BLE001
                     log.warning("could not open %s for the answer: %s", room, exc)
 
+    def _speaking_in(self, room: str, text: str) -> None:
+        """Tell the room its speaker is about to say this, so that its mic
+        hearing it is not taken for an answer."""
+        try:
+            self.rooms.speaking_in(room, text)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not tell %s what is being said: %s", room, exc)
+
     async def _everywhere(self, text: str, where: list[str]) -> None:
         """The motorcycle: every speaker once, every room without one."""
+        if self.rooms is not None:
+            for room in self.rooms.rooms():
+                if room in self.room_speakers:
+                    self._speaking_in(room, text)
         speakers = [self.speaker_entity, *self.room_speakers.values()]
         for entity in dict.fromkeys(e for e in speakers if e):
             if await self._on_speaker(text, entity) and "nest" not in where:
