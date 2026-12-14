@@ -359,3 +359,28 @@ Fixed on `m11-echo`:
   words) of a recent announcement's words is the speaker heard back, not an
   answer. "Explain it" and "silence that story" share a word at most. The
   name still works as always.
+
+### An answer within 10 seconds (2026-12-14, the owner's rule)
+
+The owner: answers took far too long. Every wait in a turn had its own
+limit, and they added up. The transcript hold could run 20 s from the last
+fragment, re-armed by each one, so with the Nest or a TV talking it had no
+upper bound. Then the mishearing guess (8 s), reasoning (15 s) and the
+persona's rewrite (30 s, never set). Behind those, the cluster's Ollama
+runs one request at a time, and another app sends it 10-15 s requests.
+
+Fixed on `answer-in-10s`:
+
+- `[addressing] max_hold_ms = 4000`: the hold ends at most 4 s after the
+  first words arrived, however noisy the room.
+- `[reasoner] answer_within_s = 10`: one deadline per turn, counted from
+  when its first words reached the brain (`RemoteLink.turn_started`).
+  `Reasoner.deadline` gives every Ollama call only what is left, minus 1 s
+  to say the answer. Out of time, the plain line is said.
+- Dry run against an Ollama that never answers: an unclear sentence got
+  "didn't catch that" in 8.3 s (before: up to 53 s plus the hold). Against
+  the live one: 0.8-2.6 s.
+
+Not covered: a skill's own network call (Wikipedia, the cluster) still has
+its own timeout. A request made while another room holds the floor waits,
+but JARVIS says "One moment, sir" first.

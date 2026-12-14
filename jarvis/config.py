@@ -149,6 +149,11 @@ class ReasonerConfig:
     #: NLU and confirmed by voice before any of them runs
     plan_commands: bool = True
     reason_timeout_s: float = 15.0
+    #: The owner, 2026-12-14: a turn answers within this long of its first
+    #: words reaching the brain. Every Ollama call in the turn (the guess,
+    #: reasoning, the persona's rewrite, a skill's ``ctx.llm``) gets only what
+    #: is left of it; out of time, the plain line is said
+    answer_within_s: float = 10.0
     #: M7: Ollama's ``think``. Off: a qwen3-class model would otherwise reason
     #: before every reply and blow ``guess_timeout_s``
     think: bool = False
@@ -370,6 +375,9 @@ class AddressingConfig:
     #: of ``hangover + transcription + hold`` — about 2 s on a GPU brain and
     #: 2.7 s on a slow CPU one. Raise it if you think out loud mid-command.
     hold_ms: int = 1000
+    #: ... and never longer than this from the first words, however noisy the
+    #: room (the TV, the Nest) and however many fragments follow
+    max_hold_ms: int = 4000
 
 
 @dataclass(frozen=True)
@@ -861,6 +869,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
             answer_questions=bool(reasoner.get("answer_questions", True)),
             plan_commands=bool(reasoner.get("plan_commands", True)),
             reason_timeout_s=float(reasoner.get("reason_timeout_s", 15.0)),
+            answer_within_s=max(2.0, float(reasoner.get("answer_within_s", 10.0))),
             think=bool(reasoner.get("think", False)),
         ),
         memory=MemoryConfig(
@@ -908,6 +917,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
             default_mode=_mode_or_default(addressing.get("default_mode")),
             names=tuple(str(n) for n in addressing.get("names", ["jarvis", "hey jarvis"])),
             hold_ms=int(addressing.get("hold_ms", 1000)),
+            max_hold_ms=max(0, int(addressing.get("max_hold_ms", 4000))),
         ),
         edge=EdgeConfig(
             server_url=str(edge.get("server_url", "ws://127.0.0.1:8765")),

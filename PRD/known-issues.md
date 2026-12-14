@@ -379,3 +379,7 @@ times in a row in under 3 s. The spawned child has to import fastembed and
 load MiniLM before it trains, and under load that can outlast the test's
 wait. Not fixed: either give the wait more room or have the test train
 something cheaper; worth doing if it shows up again.
+
+It did, the same day, on `answer-in-10s` (again unrelated: the reasoner and
+the hold window), and the full run straight after passed. Two failures in
+three full runs: it is the next thing to fix in the test suite.

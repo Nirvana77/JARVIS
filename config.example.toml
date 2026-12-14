@@ -93,6 +93,10 @@ answer_questions = true  # no command fits and it was no mishearing: let it answ
 plan_commands = true     # ...or re-say the request as commands ("wake me in five and beep
                          # the watch"), classified by the NLU and confirmed before they run
 reason_timeout_s = 15.0  # how long that may take
+answer_within_s = 10.0   # one deadline for the whole turn, from its first words
+                         # reaching the brain: the guess, reasoning, the persona's
+                         # rewrite and a skill's ctx.llm share it, and past it the
+                         # plain line is said (the owner's rule, 2026-12-14)
 
 [memory]                 # per device ("watch", "livingroom"; "local" without an edge)
 turns = 8                # exchanges kept in RAM, so a follow-up has the turn before it
@@ -221,6 +225,8 @@ names = ["jarvis", "hey jarvis"]
 # notice a continuation starting, not swallow one whole. The pause it tolerates
 # end to end is hangover + transcription + hold.
 hold_ms = 1000
+max_hold_ms = 4000       # ...but never longer than this from the first words, however
+                         # noisy the room: the Nest or a TV used to keep it held
 
 # ================================================================== the edge
 # `python -m jarvis edge`. Needs only numpy, sounddevice and websockets — no

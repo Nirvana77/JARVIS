@@ -44,11 +44,13 @@ import shutil
 import sys
 import threading
 import time
+import time
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from jarvis.core.reasoner import SPEAK_RESERVE_S
 from jarvis.core import clock as _clock
 from jarvis.core import forgetting as _forgetting
 from jarvis.core import mishear as _mishear
@@ -482,7 +484,28 @@ class Orchestrator:
                 self.state = "listening"
                 audio = value
                 continue
+            if value:
+                # an answer to a question JARVIS asked is a turn of its own
+                self._start_turn_clock()
             return value
+
+    def _start_turn_clock(self) -> None:
+        """The owner, 2026-12-14: answer within ``answer_within_s`` of the
+        turn's first words reaching the brain. The remote link knows when
+        that was (the hold window may have kept them a while); anywhere else
+        it is now. Every reasoner call in the turn gets only what is left."""
+        reasoner = self.reasoner
+        if reasoner is None:
+            return
+        now = time.monotonic()
+        started = getattr(self.stt, "turn_started", None)
+        if not isinstance(started, (int, float)) or started > now:
+            started = now
+        reasoner.deadline = started + self.config.reasoner.answer_within_s - SPEAK_RESERVE_S
+
+    def _end_turn_clock(self) -> None:
+        if self.reasoner is not None:
+            self.reasoner.deadline = None
 
     async def _ask(self, prompt: str) -> str:
         """M2: speak a follow-up question and capture the reply, reusing the
@@ -546,7 +569,10 @@ class Orchestrator:
 
             acked = True
             label, confidence = await self._classify_and_report(text)
-            await self._turn(label, text, confidence)
+            try:
+                await self._turn(label, text, confidence)
+            finally:
+                self._end_turn_clock()
 
             if not self.running or self.standby:
                 return  # shutdown / explicit goodbye already handled the exit

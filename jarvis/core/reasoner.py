@@ -12,9 +12,17 @@ from __future__ import annotations
 
 import logging
 
+import time
+
 import requests
 
 log = logging.getLogger(__name__)
+
+
+#: of a turn's ``answer_within_s``, what is kept back to say the answer
+SPEAK_RESERVE_S = 1.0
+#: less than this left, and a call is not worth starting
+MIN_CALL_S = 0.5
 
 
 class Reasoner:
@@ -32,6 +40,20 @@ class Reasoner:
         #: at length before every reply (12.5 s against 0.25 s for one guess)
         self.think = think
         self.available = False
+        #: ``time.monotonic()`` by which the turn in progress must be
+        #: answering (the orchestrator sets it; ``None`` between turns). Every
+        #: call gets only what is left: the mishearing guess, reasoning, the
+        #: persona's rewrite, a skill's ``ctx.llm``.
+        self.deadline: float | None = None
+
+    def _timeout(self, wanted: float) -> float:
+        deadline = self.deadline
+        if deadline is None:
+            return wanted
+        left = deadline - time.monotonic()
+        if left < MIN_CALL_S:
+            raise TimeoutError("no time left in this turn")
+        return min(wanted, left)
 
     @classmethod
     def from_config(cls, config) -> "Reasoner":
@@ -89,7 +111,7 @@ class Reasoner:
         resp = requests.post(
             f"{self.base_url}/api/generate",
             json=body,
-            timeout=self.timeout if timeout is None else timeout,
+            timeout=self._timeout(self.timeout if timeout is None else timeout),
         )
         resp.raise_for_status()
         return resp.json().get("response", "").strip()

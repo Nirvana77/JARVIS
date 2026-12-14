@@ -20,7 +20,7 @@ from jarvis.remote.addressing import (
     DEFAULT_MODE,
     MODE_LABEL,
     NAMES,
-    SPEAKING_CAP_MS,
+    MAX_HOLD_MS,
     DeviceModes,
     HoldWindow,
     Mode,
@@ -291,7 +291,7 @@ def test_speaking_pauses_the_countdown():
     measured is the pause between the user's words, not the time whisper spent
     on the first half of the sentence."""
     clock = FakeClock()
-    window = HoldWindow(hold_ms=2000, clock=clock)
+    window = HoldWindow(hold_ms=2000, max_hold_ms=10_000, clock=clock)
     window.add("search black holes")
     window.speaking(True)
     clock.advance(5.0)
@@ -306,7 +306,7 @@ def test_the_speaking_flag_is_remembered_before_there_is_a_window():
     """It usually arrives *before* the window exists: the user starts the second
     half while the first is still in Whisper."""
     clock = FakeClock()
-    window = HoldWindow(hold_ms=2000, clock=clock)
+    window = HoldWindow(hold_ms=2000, max_hold_ms=10_000, clock=clock)
     window.speaking(True)
     window.add("search black holes")
     clock.advance(4.0)
@@ -318,24 +318,36 @@ def test_a_detector_stuck_open_cannot_hold_a_turn_for_ever():
     window = HoldWindow(hold_ms=2000, clock=clock)
     window.add("search black holes")
     window.speaking(True)
-    clock.advance(SPEAKING_CAP_MS / 1000 + 1)
+    clock.advance(MAX_HOLD_MS / 1000 + 0.01)
     assert window.due_in() == 0
     assert window.release() == "search black holes"
 
 
-def test_the_cap_runs_from_the_last_words_that_actually_arrived():
+def test_the_limit_runs_from_the_first_words_however_many_follow():
+    """The owner, 2026-12-14: an answer within 10 s of the transcript reaching
+    JARVIS. This replaces "the cap runs from the last words that actually
+    arrived" (20 s, re-armed by every fragment): with the Nest or a TV talking,
+    every fragment re-armed it, and a request could be held without end."""
     clock = FakeClock()
-    window = HoldWindow(hold_ms=2000, clock=clock)
+    window = HoldWindow(hold_ms=2000, max_hold_ms=4000, clock=clock)
     window.speaking(True)
     window.add("first")
-    clock.advance(15.0)
-    window.add("second")           # real words: the cap re-arms from here
-    clock.advance(10.0)
-    # 25 s since the first fragment, but only 10 since the last: still held
-    assert window.due_in() > 0
-    clock.advance(11.0)
+    assert window.first_at == clock()
+    clock.advance(3.0)
+    window.add("second")            # the TV, or the rest of the thought
+    clock.advance(0.9)
+    assert window.due_in() == pytest.approx(0.1)
+    clock.advance(0.1)
     assert window.due_in() == 0
     assert window.release() == "first second"
+    assert window.first_at is None
+
+
+def test_a_quiet_room_still_answers_after_the_short_hold():
+    clock = FakeClock()
+    window = HoldWindow(hold_ms=1000, clock=clock)
+    window.add("what time is it")
+    assert window.due_in() == pytest.approx(1.0)
 
 
 def test_a_disconnect_clears_what_was_held_and_the_flag():
