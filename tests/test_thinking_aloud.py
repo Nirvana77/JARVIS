@@ -104,7 +104,7 @@ def test_a_slow_turn_opens_with_what_it_understood_then_answers():
     orch = slow_orch(0.6, reasoner=reasoner)
     turn(orch)
     spoken = orch._persona.spoken
-    assert spoken[0] == "You'd like a search on black holes, sir. One moment."
+    assert spoken[0] == "You'd like a search on black holes, sir.", "the first sentence only"
     assert spoken[-1].startswith("done:search")
     assert len(spoken) == 2
     # it was asked about this request, and told what the skill does
@@ -147,14 +147,39 @@ def test_an_unclear_turn_is_not_paraphrased():
     # live, 2026-12-14, before the note was written: it claims the result
     "I have noted the dentist appointment for Friday.",
     "Done, sir. Your calendar is open.",
+    # live, 2026-12-14: unfinished, and an example said back
+    "A dental appointment on a Friday, sir—how very...",
+    "A coffee note, sir, how very",
+    "Checking whether your diary has forgiven you yet, sir.",
 ])
 def test_an_opening_line_that_answers_or_rambles_is_thrown_away(line):
     assert aloud.acceptable(line, "what is next in my calendar") is None
 
 
 def test_an_opening_line_keeps_the_numbers_the_user_said():
-    line = aloud.acceptable('"A timer for 5 minutes, sir. Setting it now."', "set a timer for 5 minutes")
-    assert line == "A timer for 5 minutes, sir. Setting it now."
+    line = aloud.acceptable('"A timer for 5 minutes, sir."', "set a timer for 5 minutes")
+    assert line == "A timer for 5 minutes, sir."
+
+
+def test_a_long_remark_keeps_its_first_clause():
+    """Live, qwen3:8b: a remark, a dash, and a second thought."""
+    line = aloud.acceptable(
+        "Another inquiry into the cosmos, sir—though I suspect your curiosity is "
+        "more about the metaphor than the physics.", "search black holes")
+    assert line == "Another inquiry into the cosmos, sir."
+
+
+def test_only_the_first_sentence_is_said():
+    """The owner: an answer ready early should not wait behind a speech."""
+    line = aloud.acceptable("The abyss beckons, sir. Fetching it now. Do enjoy.",
+                            "search black holes")
+    assert line == "The abyss beckons, sir."
+
+
+def test_the_remark_is_asked_for_in_the_personas_own_voice():
+    system = aloud.SYSTEM.format(character="You are a pirate.")
+    assert system.startswith("You are a pirate.")
+    assert "ONE short sentence" in system and "your own voice" in system
 
 
 def test_a_quick_turn_says_only_its_answer():

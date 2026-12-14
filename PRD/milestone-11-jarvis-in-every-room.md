@@ -399,9 +399,14 @@ didn't know".
   it is used if it arrives within `ack_timeout_s` (0.9 s). Otherwise the
   plain `thinking` line ("Let me see, sir.") is said. Only a skill's request
   is restated, never what the NLU could not place, and never a dialog.
+- The owner, next: the opening is **one sentence, a remark on the request
+  in the loaded persona's own voice and humour** (JARVIS: a dry aside), so
+  an answer that is ready early waits behind one sentence at most. Only the
+  first sentence is said; past 16 words, the clause before a dash.
 - An opening line must not answer: one with a number the user did not say,
-  or that says it is done ("I have noted …", seen live), or longer than 22
-  words, is thrown away for the plain line.
+  that says it is done ("I have noted …", seen live), that trails off
+  ("how very..."), or that is the prompt's example said back, is thrown
+  away for the plain line.
 - Then a `still_thinking` line ("Still looking, sir.") after every
   `still_every_s` (3 s) of silence, never the same one twice running, at
   most 8, until the answer.
@@ -409,7 +414,15 @@ didn't know".
   (one speech lock). None of these lines is part of what the turn said
   (memory, the interaction log). A quick turn says only its answer.
 
-Dry run, live Ollama, skills slowed:
+Dry run, live Ollama, skills slowed (the one-sentence remark):
+- "search the eiffel tower": "A rather peculiar request, sir." at 0.7 s,
+  the answer at 1.4 s.
+- "note that i need more coffee": "Another caffeine-fueled entry in the
+  annals of your productivity, sir." at 0.5 s, "Still working on it, sir."
+  at 3.7 s, "Noted, sir." at 5.2 s.
+- A remark later than 0.9 s gives the plain line ("One moment, sir.").
+
+The first version, before the remark (a restatement):
 - "what time is it": the answer at 0.01 s, nothing else.
 - "search black holes" (2.5 s): "I understand, sir. Let me retrieve the
   information on black holes…" at 0.8 s, the answer at 3.3 s.
