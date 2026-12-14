@@ -1524,6 +1524,10 @@ class RemoteServer:
             or session.window.held
             # M11 part D: JARVIS just announced something in this room
             or self._following_up(session, text),
+            # the wake word fired, or a paused push-to-talk device's hold: a
+            # deliberate call, which ends a pause whatever Whisper wrote
+            deliberate=woke or (session.mode == Mode.IGNORE
+                                and session.previous_mode == Mode.PUSHTOTALK),
         )
         if woke and routed.kind == "dropped":
             log.info("woke on %s but not addressed (a false wake?): %r",
@@ -1532,6 +1536,10 @@ class RemoteServer:
         if routed.kind == "mode":
             await self._set_mode(session, routed.to)
             return
+        if routed.kind == "jarvis" and routed.resume:
+            log.info("%s called JARVIS while paused: the pause is over",
+                     session.connection.device_id)
+            await self._set_mode(session, "previous")
         if routed.kind == "mic":
             connection.mic_on = routed.on
             await connection.send(P.event("mic", {"on": routed.on}))

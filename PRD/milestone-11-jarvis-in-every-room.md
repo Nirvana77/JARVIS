@@ -434,3 +434,24 @@ The first version, before the remark (a restatement):
 - "note that the dentist is on friday" (8 s): "Let me add a note about the
   dentist appointment on Friday." at 0.5 s, "Bear with me, sir." at 3.7 s,
   "A moment longer, sir." at 6.9 s, "Noted, sir." at 8.2 s.
+
+### A pause ends with the wake word (2026-12-14, the owner's rule)
+
+The laptop paused itself ("pause input", three times in a day) and then
+dropped everything said to it, wake word and all, until someone said
+"resume input". The owner: "remove the resume input keyword completely and
+have only the wake word as the true thing".
+
+- There is no resume phrase any more ("resume/continue/unpause input",
+  "start/continue listening" are gone).
+- A deliberate call ends a pause and is answered in the same breath: the
+  edge's wake word (even when Whisper wrote "Hey Travis", whose "hey <word>"
+  is then dropped as the wake phrase), a push-to-talk hold, or, on an edge
+  with neither, the name. The mode from before the pause comes back.
+- Whisper's vocabulary hint was "Jarvis. Hey Jarvis. Pause input. Continue
+  input. …". Whisper can write its prompt out on quiet or unclear audio, a
+  likely source of the pauses nobody asked for. It is now only the name.
+- "Pause input" itself still works, on purpose.
+- The laptop's `[edge.segment] min_floor_db = -55` (its own config.toml,
+  not the repo): its quiet mic put the speech bar below the room's noise,
+  and noise held the wake gate open (a 14.5 s segment of nothing).

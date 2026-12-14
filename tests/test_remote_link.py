@@ -227,8 +227,8 @@ def test_the_mode_commands_work_and_are_confirmed(tmp_path):
     async def scenario():
         brain = Brain(
             make_config(tmp_path),
-            transcriber=FakeTranscriber("Jarvis, pause input", "Jarvis, search black holes",
-                                        "continue input"),
+            transcriber=FakeTranscriber("Jarvis, pause input", "search black holes",
+                                        "Jarvis, search black holes"),
         )
         await brain.start()
         try:
@@ -245,12 +245,39 @@ def test_the_mode_commands_work_and_are_confirmed(tmp_path):
                 await edge.expect("heard")
                 assert brain.registry.calls == []
 
-                # ... but the way out is always live
+                # ... but the way out is always live: calling JARVIS by name
+                # ends the pause and is answered (the owner, 2026-12-14)
                 await edge.say()
                 event = await edge.expect("event", timeout=6)
                 assert event["data"]["mode"] == "byname"
+                await edge.expect("speech", timeout=8)
+                assert [c[0] for c in brain.registry.calls] == ["search"]
                 # and it was remembered for next time
                 assert brain.server.modes.get(DEVICE).mode == "byname"
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_the_wake_word_ends_a_pause_even_when_the_name_was_misheard(tmp_path):
+    """The laptop: "Hey Jarvis" fired on the edge, Whisper wrote "Hey Travis".
+    The wake word is the true thing."""
+    async def scenario():
+        brain = Brain(
+            make_config(tmp_path),
+            transcriber=FakeTranscriber("Jarvis, pause input", "Hey Travis, search black holes"),
+        )
+        await brain.start()
+        try:
+            async with connected(brain) as edge:
+                await edge.say()
+                await edge.expect("event")
+                await edge.say(woke=True)
+                event = await edge.expect("event", timeout=6)
+                assert event["data"]["mode"] == "byname"
+                await edge.expect("speech", timeout=8)
+                assert [c[0] for c in brain.registry.calls] == ["search"]
         finally:
             await brain.stop()
 

@@ -293,12 +293,13 @@ word**. The brain transcribes every segment, tells the edge what it `heard`
 | **ByName** (default) | "Jarvis, …", plus anything inside a conversation window | open |
 | **Always** | everything said | open |
 | **PushToTalk** | only what is said while the button is held | **off** otherwise |
-| **Ignore** | nothing — input paused | open, discarded |
+| **Ignore** | nothing — input paused, until you call JARVIS | open, discarded |
 
-The mode commands work **in every mode, including Ignore**, so there is no
-state you can reach that you cannot speak your way out of: *"Jarvis, pause
-input"*, *"continue input"*, *"change input to always / by name / push to
-talk"*, *"turn off the mic"*.
+The mode commands work **in every mode, including Ignore**: *"Jarvis, pause
+input"*, *"change input to always / by name / push to talk"*, *"turn off the
+mic"*. There is no "resume" phrase: **calling JARVIS ends a pause** and is
+answered in the same breath — the edge's wake word ("Hey Jarvis …"), a
+push-to-talk hold, or, on an edge with neither, his name.
 
 A sentence with a pause in it is one command, not two: fragments are merged for
 `[addressing] hold_ms` after you stop talking, and the countdown pauses while
