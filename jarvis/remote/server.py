@@ -469,14 +469,23 @@ class RemoteLink:
     def set_holding(self, holding: bool) -> None:
         self._holding = bool(holding)
 
-    def submit(self, text: str) -> None:
-        """An utterance got through the gate and the hold window."""
+    def submit(self, text: str, *, heard_at: float | None = None) -> None:
+        """An utterance got through the gate and the hold window.
+        ``heard_at``: when its first words reached the brain (the window held
+        it since); the turn's clock starts there, not at the release."""
         text = (text or "").strip()
         if not text:
             return
-        self._turn_started = time.monotonic()
+        now = time.monotonic()
+        self._turn_started = min(now, heard_at) if heard_at is not None else now
         self._utterances.put(text)
         self._arrival.set()
+
+    @property
+    def turn_started(self) -> float | None:
+        """When the turn in progress first reached the brain: the orchestrator
+        answers within ``[reasoner] answer_within_s`` of it."""
+        return self._turn_started
 
     def interrupt(self) -> None:
         """The edge's button, or a spoken "stop"."""
@@ -1336,7 +1345,8 @@ class RemoteServer:
             connection=connection,
             mode=stored.mode,
             previous_mode=stored.previous_mode,
-            window=HoldWindow(self.config.addressing.hold_ms),
+            window=HoldWindow(self.config.addressing.hold_ms,
+                              max_hold_ms=self.config.addressing.max_hold_ms),
             fw=msg.get("fw"),
         )
         self.sessions[device_id] = session
@@ -1799,11 +1809,13 @@ class RemoteServer:
                     pass
                 session.wake.clear()
                 continue
+            heard_at = session.window.first_at
             text = session.window.release()
             self.link.set_holding(False)
             if text:
-                log.info("utterance -> %r", text)
-                self.link.submit(text)
+                log.info("utterance -> %r (held %.1f s)", text,
+                         time.monotonic() - heard_at if heard_at is not None else 0.0)
+                self.link.submit(text, heard_at=heard_at)
                 await session.connection.send(
                     P.state("thinking", session.mode, session.connection.mic_on)
                 )

@@ -344,15 +344,13 @@ def route(
 #: Long enough to cross a thinking pause, short enough not to feel like a hang.
 DEFAULT_HOLD_MS = 2000
 
-#: How long a window may stay open past the last words that *actually arrived*,
-#: whatever the `speaking` signal says. Mike's first version re-armed the cap on
-#: every flip of the signal, and a detector that flipped every fifteen seconds —
-#: open on room tone to its maximum, closed for a frame, open again — kept
-#: "still listening" on the display for as long as it liked. Measured from the
-#: last real fragment instead, the cap is a promise: nothing said is held longer
-#: than this. The edge's own maximum segment is 15 s, so a genuine long
-#: continuation still fits.
-SPEAKING_CAP_MS = 20_000
+#: How long a window may hold what it has, counted from the *first* words
+#: that arrived, whatever the `speaking` signal says and however many more
+#: fragments come. The owner wants an answer within 10 s of the transcript
+#: reaching JARVIS (2026-12-14). Before that the cap was 20 s from the *last*
+#: fragment and re-armed by each one, so with the Nest or a TV talking a
+#: request could be held without end, and merged with whatever the TV said.
+MAX_HOLD_MS = 4_000
 
 
 class HoldWindow:
@@ -374,13 +372,15 @@ class HoldWindow:
         self,
         hold_ms: int = DEFAULT_HOLD_MS,
         *,
-        cap_ms: int = SPEAKING_CAP_MS,
+        max_hold_ms: int = MAX_HOLD_MS,
         clock=time.monotonic,
     ) -> None:
         self.hold_ms = hold_ms
-        self.cap_ms = cap_ms
+        self.max_hold_ms = max_hold_ms
         self._clock = clock
         self._parts: list[str] = []
+        #: when the first of what is held arrived: the turn's clock starts here
+        self.first_at: float | None = None
         #: when what is held is due, and the wall past which it is due whatever
         #: the `speaking` signal says
         self._due = 0.0
@@ -399,12 +399,15 @@ class HoldWindow:
         return list(self._parts)
 
     def add(self, text: str) -> None:
-        """A fragment arrived. Restarts the countdown and re-arms the cap."""
+        """A fragment arrived. Restarts the countdown; the limit stays where
+        the first fragment set it."""
         text = (text or "").strip()
         if not text:
             return
+        if not self._parts:
+            self.first_at = self._clock()
+            self._cap_due = self.first_at + self.max_hold_ms / 1000
         self._parts.append(text)
-        self._cap_due = self._clock() + self.cap_ms / 1000
         self._arm()
 
     def speaking(self, on: bool) -> None:
@@ -417,7 +420,7 @@ class HoldWindow:
 
     def _arm(self) -> None:
         """Start, or restart, the countdown — unless the user is talking, in
-        which case only the cap runs."""
+        which case only the limit runs."""
         self._due = self._cap_due if self._speaking else self._clock() + self.hold_ms / 1000
 
     def due_in(self) -> float | None:
@@ -438,12 +441,14 @@ class HoldWindow:
             return None
         text = " ".join(self._parts)
         self._parts = []
+        self.first_at = None
         return text
 
     def clear(self) -> None:
         """A disconnect. Drops what was held *and* the speaking flag — a closed
         socket cannot report that it stopped talking."""
         self._parts = []
+        self.first_at = None
         self._speaking = False
 
 

@@ -31,3 +31,9 @@ skill_disabled     = ["'{name}' keeps failing, so I've switched it off."]
 reply_thanks       = ["You're welcome.", "Any time."]
 nothing_to_undo    = ["There is nothing to undo."]
 undo_confirm       = ["Put back the previous '{name}'?"]
+
+# Thinking aloud: while an answer is on its way ([persona] ack_after_s,
+# still_every_s). `thinking` opens when the reasoner has no line of its own
+# about the request; `still_thinking` fills the silence until the answer.
+thinking           = ["One moment.", "Let me see.", "Just a second."]
+still_thinking     = ["Still working on it.", "Nearly there."]

@@ -359,3 +359,78 @@ Fixed on `m11-echo`:
   words) of a recent announcement's words is the speaker heard back, not an
   answer. "Explain it" and "silence that story" share a word at most. The
   name still works as always.
+
+### An answer within 10 seconds (2026-12-14, the owner's rule)
+
+The owner: answers took far too long. Every wait in a turn had its own
+limit, and they added up. The transcript hold could run 20 s from the last
+fragment, re-armed by each one, so with the Nest or a TV talking it had no
+upper bound. Then the mishearing guess (8 s), reasoning (15 s) and the
+persona's rewrite (30 s, never set). Behind those, the cluster's Ollama
+runs one request at a time, and another app sends it 10-15 s requests.
+
+Fixed on `answer-in-10s`:
+
+- `[addressing] max_hold_ms = 4000`: the hold ends at most 4 s after the
+  first words arrived, however noisy the room.
+- `[reasoner] answer_within_s = 10`: one deadline per turn, counted from
+  when its first words reached the brain (`RemoteLink.turn_started`).
+  `Reasoner.deadline` gives every Ollama call only what is left, minus 1 s
+  to say the answer. Out of time, the plain line is said.
+- Dry run against an Ollama that never answers: an unclear sentence got
+  "didn't catch that" in 8.3 s (before: up to 53 s plus the hold). Against
+  the live one: 0.8-2.6 s.
+
+Not covered: a skill's own network call (Wikipedia, the cluster) still has
+its own timeout. A request made while another room holds the floor waits,
+but JARVIS says "One moment, sir" first.
+
+### Thinking aloud (2026-12-14, the owner's idea)
+
+The owner: asked "what is next in my calendar", JARVIS should say at once
+what it understood and what it is doing ("Your next appointment, sir. Let
+me look at the calendar."), work meanwhile, and keep talking until the
+answer is ready, "so that the user doesn't think he didn't answer because he
+didn't know".
+
+- The work starts with the turn. If no answer is out `[persona]
+  ack_after_s` (0.4 s) in, JARVIS says an **opening line**. The local
+  reasoner writes it in the persona's voice, in parallel with the work, and
+  it is used if it arrives within `ack_timeout_s` (0.9 s). Otherwise the
+  plain `thinking` line ("Let me see, sir.") is said. Only a skill's request
+  is restated, never what the NLU could not place, and never a dialog.
+- The owner, then: the opening is a **funny remark on the request, as the
+  character the persona is based on would say it**. The prompt carries the
+  persona's character and 8 of its own lines (from the films) nearest the
+  request (`Persona.voice_prompt`). No limit on its words or on how long it
+  takes to say; it is asked to be short, and an essay is cut to 5
+  sentences. The limit is on how long it takes to *write*: 1.5 s into the
+  turn (`ack_timeout_s`), else the plain line. An answer ready first is
+  never held back for a remark. Markdown in it is not read out.
+- An opening line must not answer: one with a number the user did not say,
+  that says it is done ("I have noted …", seen live), or that trails off
+  ("how very..."), is thrown away for the plain line.
+- Then a `still_thinking` line ("Still looking, sir.") after every
+  `still_every_s` (3 s) of silence, never the same one twice running, at
+  most 8, until the answer.
+- The answer follows as soon as it is ready, never over a line being said
+  (one speech lock). None of these lines is part of what the turn said
+  (memory, the interaction log). A quick turn says only its answer.
+
+Dry run, live Ollama, skills slowed (the remark in the character's voice,
+written in 0.5-0.8 s):
+- "search jupiter": "A most peculiar query, sir. One might assume a planet
+  is sufficiently explored by now." at 0.7 s, the answer at 1.4 s.
+- "note that i need more coffee": "Sir, I daresay you'll be the first to
+  admit that caffeine is rather overrated." at 0.7 s, "Nearly there, sir."
+  at 3.9 s, "Noted, sir." at 5.2 s.
+- "search black holes": the remark was not written in 1.5 s, and the answer
+  was ready at 1.45 s anyway: the answer alone.
+
+The first version, before the remark (a restatement):
+- "what time is it": the answer at 0.01 s, nothing else.
+- "search black holes" (2.5 s): "I understand, sir. Let me retrieve the
+  information on black holes…" at 0.8 s, the answer at 3.3 s.
+- "note that the dentist is on friday" (8 s): "Let me add a note about the
+  dentist appointment on Friday." at 0.5 s, "Bear with me, sir." at 3.7 s,
+  "A moment longer, sir." at 6.9 s, "Noted, sir." at 8.2 s.
