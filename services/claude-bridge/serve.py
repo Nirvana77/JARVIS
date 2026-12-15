@@ -361,7 +361,11 @@ class HcLauncher:
         ours.mkdir()
         for name in ("models", "hf-cache"):  # big, and replaced, never rewritten, in place
             if (data / name).exists():
-                self._run("cp", "-al", str(data / name), str(ours / name))
+                try:
+                    self._run("cp", "-al", str(data / name), str(ours / name))
+                except RuntimeError:  # another filesystem: hard links cannot cross it
+                    shutil.rmtree(ours / name, ignore_errors=True)
+                    shutil.copytree(data / name, ours / name, symlinks=True)
         for name in ("skills", "learning", "remote"):
             if (data / name).exists():
                 shutil.copytree(data / name, ours / name, symlinks=True)
