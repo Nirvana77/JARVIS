@@ -345,3 +345,36 @@ def test_the_stop_hook_reports_the_last_message(owner, tmp_path):
         "content": [{"type": "text", "text": "I need the address.\n\nMore."}]}}) + "\n")
     assert owner.last_message({"transcript_path": str(transcript)}) == "I need the address.\n\nMore."
     assert owner.last_message({"last_assistant_message": "Hi."}) == "Hi."
+
+
+# -- who may connect at all ---------------------------------------------------------------------
+
+def test_peers_outside_the_allowlist_are_refused(serve):
+    allowed = serve.peer_allow(["10.42.0.0/16"])
+    assert allowed("10.42.2.35")
+    assert allowed("127.0.0.1") and allowed("::1")          # this machine, always
+    assert not allowed("192.168.0.20")
+    assert not allowed("10.43.0.5")
+    assert not allowed("not an address")
+
+
+def test_a_bad_allowlist_entry_stops_the_bridge(serve):
+    with pytest.raises(ValueError):
+        serve.peer_allow(["10.42.0.0/33"])
+
+
+def test_http_refuses_a_peer_it_does_not_allow(serve, bridge):
+    """Even with the token: the address is checked before anything else."""
+    server = serve.make_server(bridge, "127.0.0.1", 0, token=TOKEN,
+                               allow=lambda host: False)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        assert _call(f"{url}/jobs", "POST", REQUEST, {"Authorization": f"Bearer {TOKEN}"})[0] == 403
+        assert _call(f"{url}/healthz")[0] == 403
+        assert bridge.open_jobs() == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        t.join(2)
