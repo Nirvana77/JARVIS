@@ -10,7 +10,8 @@
 #
 # The token is JARVIS_BRIDGE_TOKEN in the checkout's .env (and in the pod's
 # Secret jarvis-env). Port 8767 is reached by the pod over the LAN: firewall
-# it to the cluster if this machine is reachable from anywhere else.
+# it to the cluster if this machine is reachable from anywhere else. --allow
+# names who may connect at all (the pods: 10.42.0.0/16); this machine always may.
 
 [Unit]
 Description=JARVIS Claude bridge (Claude Code sessions for what the factory cannot build)
@@ -20,7 +21,7 @@ After=network-online.target
 Type=simple
 WorkingDirectory=/mnt/Data/git/JARVIS
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/python3 services/claude-bridge/serve.py --port 8767 --env-file .env
+ExecStart=/usr/bin/python3 services/claude-bridge/serve.py --port 8767 --env-file .env --allow 10.42.0.0/16
 Restart=on-failure
 RestartSec=5
 

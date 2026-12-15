@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -449,9 +450,31 @@ class HcLauncher:
 
 # -- HTTP ------------------------------------------------------------------------------------
 
-def make_server(bridge: Bridge, host: str, port: int, *, token: str) -> ThreadingHTTPServer:
+def peer_allow(networks) -> "callable":
+    """Who may connect at all: this machine, and the networks named (the
+    cluster's pods, 10.42.0.0/16). Checked before the token: the bridge
+    starts Claude Code, so nobody else on the LAN gets even that far. A
+    mistyped network stops the bridge rather than quietly allowing less."""
+    nets = [ipaddress.ip_network(n.strip(), strict=False) for n in networks if n.strip()]
+
+    def allowed(host: str) -> bool:
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        if addr.is_loopback:
+            return True
+        if getattr(addr, "ipv4_mapped", None):
+            addr = addr.ipv4_mapped
+        return any(addr in n for n in nets)
+
+    return allowed
+
+
+def make_server(bridge: Bridge, host: str, port: int, *, token: str, allow=None) -> ThreadingHTTPServer:
     if not token:
         raise ValueError("no JARVIS_BRIDGE_TOKEN: the bridge starts Claude Code, it needs one")
+    allow = allow or peer_allow([])
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "jarvis-claude-bridge"
@@ -485,6 +508,8 @@ def make_server(bridge: Bridge, host: str, port: int, *, token: str) -> Threadin
             return False
 
         def _route(self, method: str) -> None:
+            if not allow(self.client_address[0]):
+                return self._reply(403, {"error": "not from here"})
             url = urlparse(self.path)
             parts = [p for p in url.path.split("/") if p]
             try:
@@ -577,6 +602,8 @@ def main(argv: list[str] | None = None) -> int:
                    default=Path.home() / ".local/state/jarvis-bridge/jobs.json")
     p.add_argument("--max-per-day", type=int, default=3)
     p.add_argument("--env-file", type=Path, default=None)
+    p.add_argument("--allow", action="append", default=[], metavar="CIDR",
+                   help="a network that may connect (repeatable); this machine always may")
     p.add_argument("--brief-note", default="", help="added to every session's brief")
     p.add_argument("--python", default=sys.executable,
                    help="the python the session's Stop hook runs with")
@@ -587,9 +614,11 @@ def main(argv: list[str] | None = None) -> int:
     bridge = Bridge(state_path=args.state, launcher=HcLauncher(args.repo, args.python),
                     repo=args.repo, url=url, max_per_day=args.max_per_day,
                     note=args.brief_note)
-    server = make_server(bridge, args.host, args.port, token=token or "")
+    server = make_server(bridge, args.host, args.port, token=token or "",
+                         allow=peer_allow(args.allow))
     threading.Thread(target=bridge.watch, name="bridge-watch", daemon=True).start()
-    print(f"jarvis-claude-bridge on {args.host}:{args.port}, repo {args.repo}", flush=True)
+    print(f"jarvis-claude-bridge on {args.host}:{args.port}, repo {args.repo}, "
+          f"from this machine and {', '.join(args.allow) or 'nowhere else'}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
