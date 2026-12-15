@@ -103,8 +103,12 @@ class LearningJob:
         generate,
         sandbox,
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+        announce_decline: bool = True,
     ) -> None:
         self.request = request
+        #: M12: off when a decline is handed to Claude Code instead, which
+        #: then says what happens (or this line, if the hand-over fails)
+        self.announce_decline = announce_decline
         self.notify = notify
         self.decide = decide
         #: the latest registry when the job started (staged-but-unmerged
@@ -190,8 +194,11 @@ class LearningJob:
                 # same limits, and a skill that only talks about it is worse
                 # than none
                 log.info("%s declined by the factory: %s", name, exc.reason)
-                await self.notify(f"I can't learn that one, sir. {exc.reason}")
-                return FlowOutcome(accepted=False, name=name, reason=f"declined: {exc.reason}")
+                if self.announce_decline:
+                    await self.notify(f"I can't learn that one, sir. {exc.reason}")
+                return FlowOutcome(
+                    accepted=False, name=name, reason=f"declined: {exc.reason}", cannot=exc.reason
+                )
             except BuildError as exc:
                 log.warning(
                     "build failed for %s (attempt %d/%d): %s", name, attempt, self.max_attempts, exc

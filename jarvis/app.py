@@ -21,6 +21,7 @@ from jarvis.core.persona import Persona
 from jarvis.core.memory import Memory
 from jarvis.core.reasoner import Reasoner
 from jarvis.factory.claude_client import ClaudeClient, VoiceGuide
+from jarvis.factory.handover import build_bridge
 from jarvis.factory.sandbox import SubprocessSandbox
 from jarvis.learning import Learning, learned_examples
 from jarvis.learning.publish import SelfPublisher
@@ -263,6 +264,7 @@ def build_orchestrator(config: Config) -> Orchestrator:
         knowledge=knowledge,
         learning=build_learning(config),
         publisher=SelfPublisher.from_config(config),
+        handover=build_bridge(config),
     )
 
 
@@ -325,6 +327,7 @@ def build_text_orchestrator(config: Config, lines: list[str] | None = None) -> O
         knowledge=knowledge,
         learning=build_learning(config),
         publisher=SelfPublisher.from_config(config),
+        handover=build_bridge(config),
     )
     text_io.on_exhausted = orchestrator.stop
     return orchestrator
@@ -386,6 +389,7 @@ def build_server_orchestrator(config: Config, link, edges=None, attention=None) 
         knowledge=knowledge,
         learning=build_learning(config),
         publisher=SelfPublisher.from_config(config),
+        handover=build_bridge(config),
         # A server: "shut down" from the watch stands by, it does not stop the
         # brain (Ctrl-C / systemd still do).
         allow_shutdown=False,
