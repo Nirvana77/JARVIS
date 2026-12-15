@@ -193,6 +193,31 @@ Every arrow ends in the interaction log (B), which feeds the corpus.
   - **Undo is one sentence.** "Forget how to …" (remove) and "go back to the
     previous version" (revert) already exist.
 
+#### Asked to learn, in plain words (2026-12-14)
+
+The owner tested teaching by voice: "learn how to check my calendar" got
+"Did you mean 'learn how to check the cluster status'?", and "teach yourself
+how to check my calendar" got "I didn't catch that". Only "I want to teach
+you something" worked. The goal is for JARVIS to feel as normal as possible,
+so a request to learn that names *what* to learn is taken at its word,
+before the classifier's guess and with no reasoner
+(`orchestrator._learn_asked`):
+
+- the forms: "learn (how) to X", "can/could/would you learn / teach yourself
+  (how) to X", "I want/need/'d like you to learn to X", "you should learn to
+  X", "let me / I want to teach you how to X", also after a first sentence
+  or a "no," ("No, that's not what I meant. Learn how to X."). Not "find out
+  how to X" (a question) and not "I want to learn to X" (the speaker's);
+- X is a skill already (confidence ≥ 0.7 and similarity ≥ 0.75, not a meta
+  action): "No lessons needed for that one, sir." and it is done;
+- otherwise he says what he will learn, in the owner's words turned round
+  ("Very well, sir. I shall learn to check your calendar.") and builds it as
+  in E, kept without asking. Being asked overrides `auto_build`; the daily
+  cap, the same-request rule, permissions and `enabled` still hold, and the
+  factory may still say no (a calendar needs a credential);
+- a request with nothing named ("I want to teach you something", "learn a
+  new skill") is still the M2 dialog.
+
 ### F. Repairing a skill that breaks
 
 - **The trigger.** A learned skill raises, or returns a non-string, at run

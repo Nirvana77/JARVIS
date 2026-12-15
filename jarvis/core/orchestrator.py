@@ -235,6 +235,52 @@ def _as_used(text: str) -> str:
     return _BY_YOURSELF.sub("", text[match.end():].strip().rstrip(".!?").strip())
 
 
+#: Said to have JARVIS learn something, with what to learn after it: "learn
+#: how to X", "can you teach yourself to X", "I want you to learn to X", "let
+#: me teach you how to X" — at the start, or after a first sentence ("No,
+#: that's not what I meant. Learn how to X."). Stricter than
+#: ``_LEARN_LEAD_IN``: "find out how to X" is a question, and "I want to
+#: learn to X" is about the speaker.
+_ASKED_TO_LEARN = re.compile(
+    r"(?:^|[.!?]\s+)"
+    r"(?:(?:no|okay|ok|alright|right|so|then|well)[,.!]?\s+)?"
+    r"(?:please\s+)?"
+    r"(?:"
+    r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(?:learn|teach\s+yourself)"
+    r"|i\s+(?:want|need)\s+you\s+to\s+learn"
+    r"|i(?:'d|\s+would)\s+like\s+you\s+to\s+learn"
+    r"|you\s+should\s+learn"
+    r"|(?:let\s+me|i\s+(?:want|would\s+like|'d\s+like)\s+to)\s+teach\s+you"
+    r")\s+(?:how\s+)?to\s+(?P<what>\S.*)$",
+    re.IGNORECASE,
+)
+_POLITE_TAIL = re.compile(r"(?:[,\s]+(?:please|for\s+me|by\s+yourself|for\s+yourself))+\s*$", re.IGNORECASE)
+#: a request to learn whose words already are a skill: confident, and close to
+#: something it was trained on ("check my calendar" was recall at 0.67, 0.42)
+_KNOWN_CONFIDENCE = 0.7
+_KNOWN_SIMILARITY = 0.75
+
+
+def _learn_asked(text: str) -> str | None:
+    """What a request to learn asks to learn: "Can you learn how to check my
+    calendar?" → "check my calendar". ``None`` for anything else, including a
+    request with nothing to learn in it ("I want to teach you something")."""
+    match = _ASKED_TO_LEARN.search(text.strip())
+    if not match:
+        return None
+    what = match.group("what").strip().rstrip(".!?").strip()
+    what = _POLITE_TAIL.sub("", what).strip().rstrip(",").strip()
+    return what or None
+
+
+_YOURS = {"my": "your", "me": "you", "i": "you", "mine": "yours", "myself": "yourself", "i'm": "you're"}
+
+
+def _yours(what: str) -> str:
+    """The owner's words said back to them: "check my calendar" → "check your calendar"."""
+    return " ".join(_YOURS.get(w.lower(), w) for w in what.split())
+
+
 class Orchestrator:
     def __init__(
         self,
@@ -874,6 +920,10 @@ class Orchestrator:
         return "reply" if action == "none" else action
 
     async def handle(self, label: str, text: str, confidence: float = 1.0) -> None:
+        if not self.standby and (what := _learn_asked(text)) is not None:
+            # taken at its word: whatever the classifier guessed, no reasoner
+            await self._asked_to_learn(text, what)
+            return
         steps = await self._compound(text)
         if steps:
             self._note_path("compound")
@@ -1286,7 +1336,43 @@ class Orchestrator:
 
     # -- M7 part E: learning what nothing fits -------------------------------------------
 
-    async def _learn_capability(self, text: str, thought) -> None:
+    async def _asked_to_learn(self, text: str, what: str) -> None:
+        """"Learn how to X": X done at once if it is a skill already, else
+        built in the background like a skill JARVIS chose to build itself —
+        kept without asking — except that being asked overrides
+        ``auto_build`` and needs no reasoner."""
+        known = await self._known_skill(what)
+        if known is not None:
+            label, confidence = known
+            log.info("asked to learn %r, which is %s already", what, label)
+            await self._speak(self.persona.line("already_known", "I can do that already, sir."))
+            await self._handle_one(label, what, confidence)
+            return
+        if self.claude_client is None or not self.claude_client.available or self.sandbox is None:
+            self._note_path("build")
+            self._note(outcome="declined")
+            await self._speak("I can't learn or change skills right now, sir — no factory available.")
+            return
+        thought = _reasoning.Thought(learn=what)
+        await self._learn_capability(text, thought, asked=True)
+
+    async def _known_skill(self, what: str) -> tuple[str, float] | None:
+        """``what`` is a skill JARVIS has, confidently enough to just do it."""
+        explain = getattr(self.nlu, "explain", None)
+        if not callable(explain):
+            return None
+        try:
+            p = await asyncio.to_thread(explain, what)
+        except Exception:  # noqa: BLE001 — the model is busy: learning it is the safe side
+            return None
+        label = p.label
+        if label == UNKNOWN or label in _META_ACTIONS or label not in self._latest_registry():
+            return None
+        if p.confidence < _KNOWN_CONFIDENCE or p.similarity < _KNOWN_SIMILARITY:
+            return None
+        return label, p.confidence
+
+    async def _learn_capability(self, text: str, thought, *, asked: bool = False) -> None:
         """The reasoner says this is a request for something JARVIS cannot do
         yet: have the factory build it, in the background, and keep it without
         asking. Capped per day, never the same request twice in a day, and a
@@ -1301,7 +1387,7 @@ class Orchestrator:
                 "learning_off", "Learning is switched off on this brain, sir."))
             return
         if (
-            not s.auto_build
+            (not s.auto_build and not asked)
             or self.claude_client is None
             or not self.claude_client.available
             or self.sandbox is None
@@ -1332,9 +1418,14 @@ class Orchestrator:
         self.learning.state.count_build()
         self.learning.state.add_request(text, description, name=name, status="building")
         self._note(skill=name)
-        log.info("learning %s by itself: %r", name, description)
-        await self._speak(self.persona.line(
-            "learning_it", "I can't do that yet, sir. I'll learn it."))
+        if asked:
+            log.info("learning %s, as asked: %r", name, description)
+            line = self.persona.line("learning_asked", "Very well, sir. I shall learn to {what}.")
+            await self._speak(line.replace("{what}", _yours(description)))
+        else:
+            log.info("learning %s by itself: %r", name, description)
+            await self._speak(self.persona.line(
+                "learning_it", "I can't do that yet, sir. I'll learn it."))
         await self._start_learning(
             LearningRequest(
                 versioning="new",
