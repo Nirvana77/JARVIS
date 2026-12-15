@@ -315,6 +315,39 @@ class Bridge:
                 job["left"] = job["worktree"]
                 self._save()
 
+    # -- the watchdog -----------------------------------------------------------
+
+    def watch_once(self) -> None:
+        """A session nobody is watching can stop where only a keyboard helps
+        (a dialog) or end without saying done: either is said, not waited on."""
+        for job in list(self.open_jobs()):
+            terminal = job.get("terminal")
+            if not terminal:
+                continue
+            try:
+                st = self.launcher.status(terminal)
+            except Exception:  # noqa: BLE001 — herdr busy: next round
+                continue
+            with self._cond:
+                if job["state"] != "running":
+                    continue
+                if not st.get("live", True):
+                    job["state"] = "failed"
+                    self._event(job, "failed", "The Claude Code session ended before it finished.")
+                    continue
+                blocked = st.get("blocked") or ""
+                if blocked and job.get("blocked") != blocked:
+                    self._event(job, "progress",
+                                f"Claude Code is stuck at its screen, asking: {blocked}. "
+                                "It needs someone at the keyboard.")
+                job["blocked"] = blocked
+                self._save()
+
+    def watch(self, every_s: float = 30.0, stop: threading.Event | None = None) -> None:
+        stop = stop or threading.Event()
+        while not stop.wait(every_s):
+            self.watch_once()
+
     def stopped(self, job_id: str, key: str, text: str) -> None:
         """The session ended a turn. Still running and not waiting in
         ``ask``: whatever it said is a question to the owner."""
@@ -387,6 +420,17 @@ class HcLauncher:
 
     def send(self, terminal: str, text: str) -> None:
         self._run("hc", "send", terminal, text)
+
+    def status(self, terminal: str) -> dict:
+        """live: the terminal still runs; blocked: what a dialog asks, if one does."""
+        out = subprocess.run(["hc", "get", terminal], capture_output=True, text=True, timeout=30)
+        if out.returncode != 0:
+            return {"live": False, "blocked": ""}
+        d = json.loads(out.stdout)
+        if d.get("exit_code") is not None or d.get("state") not in (None, "live"):
+            return {"live": False, "blocked": ""}
+        st = d.get("status") or {}
+        return {"live": True, "blocked": st.get("msg", "") if st.get("state") == "blocked" else ""}
 
     def close(self, job: dict) -> bool:
         time.sleep(5)  # let `owner done` print and the session finish its turn
@@ -544,6 +588,7 @@ def main(argv: list[str] | None = None) -> int:
                     repo=args.repo, url=url, max_per_day=args.max_per_day,
                     note=args.brief_note)
     server = make_server(bridge, args.host, args.port, token=token or "")
+    threading.Thread(target=bridge.watch, name="bridge-watch", daemon=True).start()
     print(f"jarvis-claude-bridge on {args.host}:{args.port}, repo {args.repo}", flush=True)
     try:
         server.serve_forever()

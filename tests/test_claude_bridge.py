@@ -43,6 +43,11 @@ class FakeLauncher:
         self.launched = []
         self.sent = []
         self.closed = []
+        #: what `status` says of a terminal: live/blocked/gone
+        self.state = {"live": True, "blocked": ""}
+
+    def status(self, terminal):
+        return dict(self.state)
 
     def launch(self, job, brief, env):
         self.launched.append((job["id"], brief, env))
@@ -241,6 +246,30 @@ def test_a_question_left_open_by_a_restart_is_answered_into_the_session(bridge, 
     q = [e for e in again.events(job["id"]) if e["kind"] == "question"][-1]
     again.answer(job["id"], q["qid"], "google")
     assert again.launcher.sent == [(f"t-{job['id']}", "[JARVIS, from the owner] google")]
+
+
+# -- the watchdog ----------------------------------------------------------------------------
+
+def test_a_session_stuck_at_its_screen_is_said_once(bridge):
+    job = bridge.start(REQUEST)
+    bridge.launcher.state = {"live": True, "blocked": "trust this folder"}
+    bridge.watch_once()
+    bridge.watch_once()
+    stuck = [e for e in bridge.events(job["id"]) if e["kind"] == "progress"]
+    assert len(stuck) == 1 and "trust this folder" in stuck[0]["text"]
+    bridge.launcher.state = {"live": True, "blocked": ""}
+    bridge.watch_once()
+    bridge.launcher.state = {"live": True, "blocked": "trust this folder"}
+    bridge.watch_once()  # stuck again later: said again
+    assert len([e for e in bridge.events(job["id"]) if e["kind"] == "progress"]) == 2
+
+
+def test_a_session_that_ended_without_done_fails_the_job(bridge):
+    job = bridge.start(REQUEST)
+    bridge.launcher.state = {"live": False, "blocked": ""}
+    bridge.watch_once()
+    assert bridge.events(job["id"])[-1]["kind"] == "failed"
+    assert bridge.job(job["id"])["state"] == "failed"
 
 
 # -- HTTP -----------------------------------------------------------------------------------
