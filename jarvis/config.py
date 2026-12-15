@@ -497,6 +497,17 @@ class HomeConfig:
 
 
 @dataclass(frozen=True)
+class ClaudeCodeConfig:
+    """M12: what the skill factory cannot build, a Claude Code session builds,
+    started by the Claude bridge (``services/claude-bridge``) on the machine
+    with Claude Code. The token is ``JARVIS_BRIDGE_TOKEN`` in ``.env``."""
+
+    enabled: bool = False
+    #: the bridge, e.g. http://192.168.0.10:8767
+    url: str = ""
+
+
+@dataclass(frozen=True)
 class Config:
     general: GeneralConfig = field(default_factory=GeneralConfig)
     persona: PersonaConfig = field(default_factory=PersonaConfig)
@@ -519,6 +530,8 @@ class Config:
     # M9
     attention: AttentionConfig = field(default_factory=AttentionConfig)
     home: HomeConfig = field(default_factory=HomeConfig)
+    # M12
+    claude_code: ClaudeCodeConfig = field(default_factory=ClaudeCodeConfig)
     #: repo-root-relative directory for models / NLU artifacts / skill scratch
     data_dir: Path = field(default_factory=lambda: _REPO_ROOT / "data")
     #: Hugging Face token (from .env / env) for authenticated model downloads
@@ -537,6 +550,8 @@ class Config:
     #: Alertmanager sends to the hooks listener. Never in config.toml, never logged.
     ha_token: str | None = field(default=None, repr=False)
     hook_token: str | None = field(default=None, repr=False)
+    #: M12 (.env only): JARVIS_BRIDGE_TOKEN, the Claude bridge's bearer token
+    bridge_token: str | None = field(default=None, repr=False)
 
     # -- derived paths -------------------------------------------------------
     @property
@@ -815,6 +830,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     # M9
     attention = _section(raw, "attention")
     home = _section(raw, "home")
+    claude_code = _section(raw, "claude_code")
 
     # Environment overrides (kept from the 2024 code).
     language = os.getenv("language") or general.get("language", "en")
@@ -954,10 +970,15 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         ),
         attention=_attention_config(attention),
         home=_home_config(home),
+        claude_code=ClaudeCodeConfig(
+            enabled=bool(claude_code.get("enabled", False)),
+            url=str(claude_code.get("url", "")).rstrip("/"),
+        ),
         data_dir=data_dir,
         hf_token=hf_token,
         ha_token=os.getenv("HA_TOKEN") or None,
         hook_token=os.getenv("JARVIS_HOOK_TOKEN") or None,
+        bridge_token=os.getenv("JARVIS_BRIDGE_TOKEN") or None,
         anthropic_api_key=anthropic_api_key,
         github_token=os.getenv("JARVIS_GITHUB_TOKEN") or None,
         anthropic_workspace_id=anthropic_workspace_id,

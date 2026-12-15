@@ -58,6 +58,7 @@ from jarvis.core import forgetting as _forgetting
 from jarvis.core import mishear as _mishear
 from jarvis.core import reasoning as _reasoning
 from jarvis.core import voice as _voice
+from jarvis.factory import handover as _handover
 from jarvis.core.interrupt import Cancelled as _Cancelled
 from jarvis.core.interrupt import Interrupter
 from jarvis.core.memory import LOCAL, Memory, is_device_id, same_text
@@ -187,6 +188,9 @@ class _Decision:
     origin: str | None = None
     #: asked unprompted in standby already: not again until the next session
     offered: bool = False
+    #: M12: answered in words (Claude Code's questions), not yes/no; the
+    #: future gets the text, "" when no answer came
+    free: bool = False
 
 
 #: The factory's numeric param types (``claude_client._CONTRACT``) in the
@@ -304,6 +308,7 @@ class Orchestrator:
         knowledge=None,
         learning: Learning | None = None,
         publisher=None,
+        handover=None,
     ) -> None:
         self.config = config
         #: False under `serve`: the brain is a server, and "shut down" said to
@@ -356,6 +361,11 @@ class Orchestrator:
         # M2.5: background learning. `_jobs` is name -> task in queue order;
         # jobs run one at a time (each waits for `_last_job`).
         self._jobs: dict[str, asyncio.Task] = {}
+        #: M12: the Claude bridge client (None: declines stay declines), what
+        #: was passed on of each job, and the task following each
+        self.handover = handover
+        self.handover_state = _handover.HandoverState(config.learning_dir / "handover.json")
+        self._handovers: dict[str, asyncio.Task] = {}
         self._last_job: asyncio.Task | None = None
         self._notices: list[tuple[str, str | None]] = []  # (text, origin)
         self._decisions: list[_Decision] = []
@@ -2327,6 +2337,7 @@ class Orchestrator:
                 generate=self._generate,
                 sandbox=self.sandbox,
                 max_attempts=self.config.factory.max_generate_attempts,
+                announce_decline=self.handover is None,
             )
             outcome = await job.run()
             if outcome.accepted:
@@ -2334,6 +2345,8 @@ class Orchestrator:
             else:
                 log.info("%s job not accepted: %s", name, outcome.reason)
                 self._autonomous_done(request, False)
+                if outcome.cannot is not None and self.handover is not None:
+                    await self._hand_over(request, outcome.cannot, origin)
         except asyncio.CancelledError:
             self._unstage(outcome.name if outcome and outcome.name else name)
             raise
@@ -2559,6 +2572,150 @@ class Orchestrator:
             if decision in self._decisions:
                 self._decisions.remove(decision)
 
+    async def _ask_in_words(self, decision: _Decision, unprompted: bool) -> None:
+        """A free-text background question (M12): the words are the answer;
+        nothing heard is asked again, and after the third time sent empty."""
+        try:
+            answer = (await self._ask(decision.prompt)).strip()
+        except _Cancelled:
+            answer = ""
+        self.state = "idle"
+        if not answer:
+            if unprompted:
+                return
+            decision.unclear += 1
+            if decision.unclear < _MAX_UNCLEAR_ANSWERS:
+                return
+        if not decision.future.done():
+            decision.future.set_result(answer)
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+    async def _ask_free(self, prompt: str) -> str:
+        decision = _Decision(
+            prompt, asyncio.get_running_loop().create_future(), origin=_ORIGIN.get(), free=True
+        )
+        self._decisions.append(decision)
+        try:
+            return await decision.future
+        finally:
+            if decision in self._decisions:
+                self._decisions.remove(decision)
+
+    # -- M12: what the factory cannot build, Claude Code builds -------------------------
+
+    def _line_with(self, key: str, default: str, text: str) -> str:
+        line = self.persona.line(key, default)
+        return line.replace("{text}", text) if "{text}" in line else f"{line} {text}".strip()
+
+    async def _hand_over(self, request: LearningRequest, reason: str, origin: str | None) -> None:
+        """The factory said CANNOT: start a Claude Code session for it through
+        the bridge, and follow it in a task of its own (it may take hours, and
+        must not hold up the learning queue). If the bridge will not, the
+        factory's no stands."""
+        spec = request.spec
+        what = spec.description if spec is not None else request.name
+        body = {
+            "what": what,
+            "heard": request.utterance or what,
+            "examples": list(spec.examples) if spec is not None else [],
+            "reason": reason,
+            "device": origin,
+        }
+        try:
+            job = await asyncio.to_thread(self.handover.start, body)
+        except _handover.HandoverUnavailable as exc:
+            log.warning("could not hand %s to Claude Code: %s", request.name, exc)
+            self._queue_notice(f"I can't learn that one, sir. {reason}")
+            return
+        log.info("handed %s to Claude Code: job %s, branch %s", request.name, job["id"], job.get("branch"))
+        self.handover_state.set(job["id"], after=0, device=origin)
+        self._queue_notice(self.persona.line(
+            "handed_over",
+            "That one is beyond my workshop, sir, so I've handed it to Claude Code. "
+            "I'll pass on anything it asks.",
+        ))
+        self._follow_handover(job["id"], 0, origin)
+
+    def _follow_handover(self, job_id: str, after: int, origin: str | None) -> None:
+        if job_id not in self._handovers:
+            self._handovers[job_id] = asyncio.ensure_future(self._follow(job_id, after, origin))
+
+    async def _follow(self, job_id: str, after: int, origin: str | None) -> None:
+        """Pass on what the session says, ask what it asks, until it is done.
+        One long poll at a time, each an ``asyncio.to_thread``."""
+        _ORIGIN.set(origin)
+        backoff = 5.0
+        try:
+            while True:
+                try:
+                    events = await asyncio.to_thread(
+                        self.handover.events, job_id, after, _handover.POLL_WAIT_S
+                    )
+                except _handover.HandoverUnavailable as exc:
+                    log.warning("Claude Code job %s: %s; trying again in %.0f s", job_id, exc, backoff)
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, 300.0)
+                    continue
+                backoff = 5.0
+                for event in events:
+                    finished = await self._handover_event(job_id, event)
+                    after = event["n"]
+                    self.handover_state.set(job_id, after=after, device=origin)
+                    if finished:
+                        self.handover_state.drop(job_id)
+                        return
+        finally:
+            if self._handovers.get(job_id) is asyncio.current_task():
+                del self._handovers[job_id]
+
+    async def _handover_event(self, job_id: str, event: dict) -> bool:
+        """One event from the bridge; True when the job is over."""
+        kind, text = event.get("kind"), str(event.get("text", "")).strip()
+        log.info("Claude Code job %s: %s %r", job_id, kind, text)
+        if kind == "question":
+            answer = await self._ask_free(self._line_with("claude_asks", "Claude Code asks, sir: {text}", text))
+            try:
+                await asyncio.to_thread(self.handover.answer, job_id, event.get("qid", ""), answer)
+            except _handover.HandoverUnavailable as exc:
+                log.warning("could not pass the answer to Claude Code job %s: %s", job_id, exc)
+            return False
+        if kind == "progress":
+            self._queue_notice(self._line_with("claude_says", "From Claude Code, sir: {text}", text))
+            return False
+        if kind == "done":
+            self._queue_notice(self._line_with("claude_done", "Claude Code has finished, sir. {text}", text))
+            return True
+        if kind == "failed":
+            self._queue_notice(self._line_with("claude_failed", "Claude Code could not do it, sir. {text}", text))
+            return True
+        return False  # "started", or anything newer than this brain
+
+    async def resume_handovers(self) -> None:
+        """At startup: follow the jobs still open on the bridge, from the last
+        event this brain (or the one before it) passed on."""
+        if self.handover is None:
+            return
+        try:
+            open_jobs = await asyncio.to_thread(self.handover.open_jobs)
+        except _handover.HandoverUnavailable as exc:
+            log.info("no Claude Code jobs picked up: %s", exc)
+            return
+        known = self.handover_state.jobs()
+        for job in open_jobs:
+            seen = known.get(job["id"], {})
+            self._follow_handover(job["id"], int(seen.get("after", 0)), seen.get("device", job.get("device")))
+
+    async def stop_handovers(self) -> None:
+        """Stop following (shutdown). The sessions go on; the next brain picks
+        them up."""
+        tasks = list(self._handovers.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._handovers.clear()
+
     async def _speak_notices(self) -> None:
         """The queued notices for whoever is listening, oldest first; those
         for a device that is not connected wait for it."""
@@ -2587,6 +2744,9 @@ class Orchestrator:
                 if decision.offered:
                     continue
                 decision.offered = True
+            if decision.free:
+                await self._ask_in_words(decision, unprompted)
+                continue
             try:
                 answer = await ask_yes_no_or_none(self._ask, decision.prompt)
             except _Cancelled:
@@ -2792,6 +2952,7 @@ class Orchestrator:
         self.mic.start()
         self._interrupter.install()
         self._idle_task = asyncio.ensure_future(self._idle_loop())
+        await self.resume_handovers()
         if self.knowledge is not None:
             self._knowledge_task = asyncio.ensure_future(self.knowledge.watch())
         try:
@@ -2828,6 +2989,7 @@ class Orchestrator:
                         await task
                     except (asyncio.CancelledError, Exception):  # noqa: BLE001
                         pass
+            await self.stop_handovers()
             await self.cancel_learning()
             await self._publishing_done()
             await self._interrupter.shutdown()

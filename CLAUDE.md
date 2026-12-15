@@ -128,7 +128,9 @@ Follow this order for any PRD/milestone item — don't skip or reorder steps:
    — and, since M9, the attention loop (`jarvis/attention/`: one asyncio task
    under `serve`, whose Home Assistant, cybernews, voder and state-file calls
    are each an `asyncio.to_thread`) and its hooks listener (plain asyncio, no
-   thread of its own). A leaked or runaway thread doesn't fail a test on
+   thread of its own) — and, since M12, one task per Claude Code job handed
+   to the bridge (`Orchestrator._follow`), whose long polls (up to 25 s) are
+   each an `asyncio.to_thread`; a cancelled one ends when its poll returns. A leaked or runaway thread doesn't fail a test on
    its own, so check for one explicitly:
    - **Tests**: compare `threading.enumerate()` before and after the code
      under test. A test that starts a thread must leave none behind once it
@@ -158,7 +160,8 @@ the `anthropic-workspace-id` header; needed only for identity-linked keys),
 `HF_TOKEN` (authenticated model downloads), `JARVIS_EDGE_TOKENS` (brain) /
 `JARVIS_EDGE_TOKEN` (edge), `HA_TOKEN` (M9: a Home Assistant long-lived token, reached through
 Twingate) and `JARVIS_HOOK_TOKEN` (M9: the bearer token Alertmanager sends to
-the attention hooks), `JARVIS_GITHUB_TOKEN` (M8: a fine-grained token,
+the attention hooks), `JARVIS_BRIDGE_TOKEN` (M12: the bearer token between the brain and the Claude
+bridge, on both ends), `JARVIS_GITHUB_TOKEN` (M8: a fine-grained token,
 contents:write on this repo only, with which JARVIS pushes its own builtin
 rewrites to `jarvis/self`; `scripts/set-github-token` puts it in `.env` and
 the pod's `jarvis-env` Secret and restarts the pod, without the token ever
@@ -453,6 +456,15 @@ Rules worth knowing before changing things:
   the previous version back), "undo that" reverts it, and it is pushed to the
   `jarvis/self` branch, never to `develop`. The failure is still written to
   `data/learning/builtin-failures.jsonl`.
+- **What the factory cannot build, Claude Code builds** (M12,
+  `PRD/milestone-12-claude-code-learns.md`). A `CANNOT` goes to the Claude
+  bridge (`services/claude-bridge/serve.py`, a systemd --user unit on the
+  machine with Claude Code and herdr), which starts a session in a worktree
+  of its own. The session asks the owner through JARVIS (`owner.py ask`,
+  a background question in the room the request came from), and **merges
+  into develop and pushes itself** once its tests pass: the owner's
+  decision, and the one exception to "merging is the owner's call". On in
+  one brain only (`[claude_code]`, the pod); `JARVIS_BRIDGE_TOKEN` in `.env`.
 - **The sandbox gets no secrets.** `factory.sandbox.sandbox_env` is a short
   allowlist plus `JARVIS_SANDBOX=1`, under which `jarvis.config` does not read
   `.env`. Never pass the brain's environment to sandboxed code: on this machine

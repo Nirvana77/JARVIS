@@ -38,6 +38,7 @@ _SECTIONS = {
     "edge": "edge",
     "attention": "attention",
     "home": "home",
+    "claude_code": "claude_code",
 }
 
 

@@ -101,6 +101,8 @@ class FlowOutcome:
     manifest: SkillManifest | None = None
     reason: str | None = None
     reverted_from_version: int | None = None
+    #: M12: the factory's CANNOT reason, when that is why it was not accepted
+    cannot: str | None = None
 
 
 async def ask_yes_no(ask: Ask, prompt: str) -> bool:

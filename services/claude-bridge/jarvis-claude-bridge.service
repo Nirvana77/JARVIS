@@ -1,0 +1,28 @@
+# jarvis-claude-bridge — M12: Claude Code builds what the skill factory cannot.
+#
+# A systemd --user unit, as the owner: the sessions it starts are Claude Code
+# with the owner's login, in herdr terminals, on the owner's checkout.
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp services/claude-bridge/jarvis-claude-bridge.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now jarvis-claude-bridge
+#   loginctl enable-linger "$USER"     # keep it running with nobody logged in
+#
+# The token is JARVIS_BRIDGE_TOKEN in the checkout's .env (and in the pod's
+# Secret jarvis-env). Port 8767 is reached by the pod over the LAN: firewall
+# it to the cluster if this machine is reachable from anywhere else.
+
+[Unit]
+Description=JARVIS Claude bridge (Claude Code sessions for what the factory cannot build)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/mnt/Data/git/JARVIS
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 services/claude-bridge/serve.py --port 8767 --env-file .env
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
