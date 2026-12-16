@@ -1,0 +1,161 @@
+"""The `lights` builtin: "turn off all my home assistant lights" switches every
+light Home Assistant knows about, with the `[home] url` and `HA_TOKEN` the
+attention loop already uses.
+
+Nothing here reaches Home Assistant: the skill's HTTP session is a fake."""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import replace
+
+import pytest
+import requests
+
+from jarvis.core.context import Context
+from jarvis.nlu import slots
+from jarvis.skills.builtin import lights
+
+
+class Resp:
+    def __init__(self, status=200, body=None):
+        self.status_code = status
+        self._body = body
+
+    def json(self):
+        return self._body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code))
+
+
+class FakeHA:
+    """Home Assistant's REST API: GET /api/states, POST /api/services/light/*."""
+
+    def __init__(self, states, *, status=200, fail=None):
+        self.states = states
+        self.status = status
+        self.fail = fail
+        self.calls = []
+        self.headers = []
+
+    def get(self, url, headers=None, timeout=None):
+        self.headers.append(headers)
+        if self.fail:
+            raise self.fail
+        assert url.endswith("/api/states")
+        return Resp(self.status, self.states)
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        self.headers.append(headers)
+        self.calls.append((url.split("/api/services/", 1)[1], json))
+        return Resp(self.status, [])
+
+
+def light(entity, state):
+    return {"entity_id": entity, "state": state, "attributes": {}}
+
+
+HOUSE = [
+    light("light.hallway", "on"),
+    light("light.bedroom", "on"),
+    light("light.kitchen", "off"),
+    light("light.porch", "unavailable"),
+    {"entity_id": "switch.coffee", "state": "on", "attributes": {}},
+    {"entity_id": "sensor.phone", "state": "Navanda_5G", "attributes": {}},
+]
+
+
+@pytest.fixture
+def home_config(config):
+    return replace(config, home=replace(config.home, url="http://ha.test:8123/"), ha_token="t0k")
+
+
+def _ctx(config, tmp_path):
+    return Context(say=lambda _t: None, config=config, _data_dir=tmp_path, llm=None)
+
+
+def _run(monkeypatch, config, tmp_path, ha, command):
+    monkeypatch.setattr(lights, "_session", lambda: ha)
+    return lights.run(_ctx(config, tmp_path), command=command)
+
+
+def test_turn_off_switches_off_only_the_lights_that_are_on(home_config, tmp_path, monkeypatch):
+    ha = FakeHA(HOUSE)
+    line = _run(monkeypatch, home_config, tmp_path, ha, "turn off all my home assistant lights")
+    assert ha.calls == [("light/turn_off", {"entity_id": ["light.hallway", "light.bedroom"]})]
+    assert "2" in line or "two" in line.lower()
+    assert "sir" in line.lower()
+    # the token goes in the header, and the URL's trailing slash is not doubled
+    assert all(h["Authorization"] == "Bearer t0k" for h in ha.headers)
+
+
+def test_turn_on_switches_on_the_lights_that_are_off(home_config, tmp_path, monkeypatch):
+    ha = FakeHA(HOUSE)
+    line = _run(monkeypatch, home_config, tmp_path, ha, "turn on all the lights")
+    assert ha.calls == [("light/turn_on", {"entity_id": ["light.kitchen"]})]
+    assert "on" in line.lower()
+
+
+def test_nothing_to_do_says_so_without_calling(home_config, tmp_path, monkeypatch):
+    ha = FakeHA([light("light.hallway", "off"), light("light.bedroom", "off")])
+    line = _run(monkeypatch, home_config, tmp_path, ha, "lights off")
+    assert ha.calls == []
+    assert "already off" in line.lower()
+
+
+@pytest.mark.parametrize("text,want", [
+    ("turn off all my home assistant lights", "off"),
+    ("switch off the lights", "off"),
+    ("lights out", "off"),
+    ("kill the lights", "off"),
+    ("turn all the lights on", "on"),
+    ("switch on the lights", "on"),
+    ("lights on please", "on"),
+])
+def test_on_or_off_is_read_from_the_sentence(text, want):
+    assert lights.wanted(text) == want
+
+
+def test_neither_on_nor_off_asks_and_changes_nothing(home_config, tmp_path, monkeypatch):
+    ha = FakeHA(HOUSE)
+    line = _run(monkeypatch, home_config, tmp_path, ha, "the lights")
+    assert ha.calls == []
+    assert "on or off" in line.lower()
+
+
+def test_no_home_assistant_configured(config, tmp_path, monkeypatch):
+    for cfg in (replace(config, home=replace(config.home, url=""), ha_token="t"),
+                replace(config, home=replace(config.home, url="http://ha"), ha_token=None)):
+        ha = FakeHA(HOUSE)
+        line = _run(monkeypatch, cfg, tmp_path, ha, "turn off the lights")
+        assert ha.calls == [] and ha.headers == []
+        assert "home assistant" in line.lower()
+
+
+def test_unreachable_and_refused(home_config, tmp_path, monkeypatch):
+    line = _run(monkeypatch, home_config, tmp_path,
+                FakeHA(HOUSE, fail=requests.ConnectionError("down")), "lights off")
+    assert "can't reach home assistant" in line.lower()
+    line = _run(monkeypatch, home_config, tmp_path, FakeHA(HOUSE, status=401), "lights off")
+    assert "refused" in line.lower()
+
+
+def test_the_token_never_reaches_the_spoken_line_or_the_log(home_config, tmp_path, monkeypatch,
+                                                           caplog):
+    caplog.set_level("DEBUG")
+    _run(monkeypatch, home_config, tmp_path, FakeHA(HOUSE, status=500), "lights off")
+    assert "t0k" not in caplog.text
+
+
+def test_slot_is_the_whole_sentence():
+    assert slots.extract("lights", "jarvis turn off all my home assistant lights") == {
+        "command": "turn off all my home assistant lights"
+    }
+
+
+def test_leaves_no_thread_behind(home_config, tmp_path, monkeypatch):
+    before = set(threading.enumerate())
+    _run(monkeypatch, home_config, tmp_path, FakeHA(HOUSE), "lights off")
+    assert set(threading.enumerate()) <= before

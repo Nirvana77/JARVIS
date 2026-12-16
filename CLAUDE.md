@@ -484,6 +484,16 @@ uses the pod's service account, which needs `services/k8s/cluster-reader.yaml`
 applied once; anywhere else it runs `kubectl get --raw` with that machine's
 kubeconfig.
 
+### The lights (`lights`)
+
+"Turn off all my home assistant lights" / "lights on" is a builtin: it reads
+Home Assistant's states and switches every `light.*` not already where it was
+asked to be, in one `light.turn_off` / `light.turn_on` call. It uses the
+attention loop's `[home] url` and `HA_TOKEN` (both brains have them) but not
+`[attention] enabled`. On or off is read from the sentence (the slot is the
+whole utterance), so "turn on the lights" never turns them off; neither word
+and it asks.
+
 ### Adding a builtin skill
 
 A module in `jarvis/skills/builtin/` with a `MANIFEST = SkillManifest(...)`
