@@ -378,3 +378,71 @@ def test_http_refuses_a_peer_it_does_not_allow(serve, bridge):
         server.shutdown()
         server.server_close()
         t.join(2)
+
+
+def test_the_brief_tells_the_session_its_name(serve):
+    job = {"what": "x", "heard": "x", "examples": [], "reason": "r",
+           "worktree": "/w", "branch": "learn-x", "name": "Friday"}
+    assert "Friday" in serve.brief(job, Path("/repo"))
+    job["name"] = "Claude Code"
+    assert "calls you" not in serve.brief(job, Path("/repo"))
+
+
+def test_a_job_keeps_the_name_it_was_asked_with(bridge):
+    job = bridge.start(dict(REQUEST, name="Friday"))
+    assert job["name"] == "Friday"
+
+
+# -- "how is it getting on?" (the owner's ask, 2026-12-16) ----------------------------------
+
+def test_progress_with_nothing_handed_over(bridge):
+    assert bridge.progress() is None
+
+
+def test_progress_of_a_running_job(bridge, owner):
+    bridge.launcher.work = lambda job: {"commits": 2, "last_commit": "lights: switch every light", "changed": 1}
+    job = bridge.start(REQUEST)
+    bridge.test_clock[0] += 12 * 60
+    bridge.tell(job["id"], job["key"], "The tests are written.")
+    p = bridge.progress()
+    assert p["id"] == job["id"] and p["state"] == "running" and p["what"] == "check my calendar"
+    assert p["minutes"] == 12
+    assert p["last"] == "The tests are written."
+    assert p["waiting"] is False and p["blocked"] == ""
+    assert p["work"] == {"commits": 2, "last_commit": "lights: switch every light", "changed": 1}
+    assert "key" not in p and "events" not in p
+
+
+def test_progress_says_it_is_waiting_for_an_answer(bridge):
+    job = bridge.start(REQUEST)
+    bridge.stopped(job["id"], job["key"], "Which calendar do you use?")
+    assert bridge.progress()["waiting"] is True
+
+
+def test_progress_survives_a_launcher_that_cannot_say(bridge):
+    def broken(job):
+        raise RuntimeError("git is busy")
+    bridge.launcher.work = broken
+    bridge.start(REQUEST)
+    assert bridge.progress()["work"] == {}
+
+
+def test_progress_of_the_last_finished_job_that_day(bridge):
+    job = bridge.start(REQUEST)
+    bridge.test_clock[0] += 30 * 60
+    bridge.done(job["id"], job["key"], ok=True, text="I can read your calendar now.")
+    bridge.test_clock[0] += 5 * 60
+    p = bridge.progress()
+    assert p["state"] == "done" and p["last"] == "I can read your calendar now."
+    assert p["minutes_ago"] == 5
+    bridge.test_clock[0] += 2 * 24 * 3600
+    assert bridge.progress() is None, "a job finished days ago is old news"
+
+
+def test_http_progress(http, bridge):
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    assert _call(f"{http}/progress")[0] == 401
+    assert _call(f"{http}/progress", headers=auth) == (200, {"job": None})
+    _call(f"{http}/jobs", "POST", REQUEST, auth)
+    status, body = _call(f"{http}/progress", headers=auth)
+    assert status == 200 and body["job"]["what"] == "check my calendar"

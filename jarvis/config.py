@@ -505,6 +505,9 @@ class ClaudeCodeConfig:
     enabled: bool = False
     #: the bridge, e.g. http://192.168.0.10:8767
     url: str = ""
+    #: what JARVIS calls it when he speaks of it ("Friday"); the session is
+    #: told the name too
+    name: str = "Claude Code"
 
 
 @dataclass(frozen=True)
@@ -973,6 +976,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         claude_code=ClaudeCodeConfig(
             enabled=bool(claude_code.get("enabled", False)),
             url=str(claude_code.get("url", "")).rstrip("/"),
+            name=str(claude_code.get("name", "")).strip() or "Claude Code",
         ),
         data_dir=data_dir,
         hf_token=hf_token,
