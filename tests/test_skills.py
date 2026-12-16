@@ -8,8 +8,9 @@ import pytest
 
 from jarvis.core.context import Context
 from jarvis.skills.builtin import (
-    alert_status, clock, cluster_status, explain_that, force_update_watch, note, open_app, play,
-    quiet_time, recall, remember, search, security_news, silence_that, update_watch, watch_power,
+    alert_status, clock, cluster_status, explain_that, force_update_watch, lights, note, open_app,
+    play, quiet_time, recall, remember, search, security_news, silence_that, update_watch,
+    watch_power,
 )
 from jarvis.skills.contract import PERMISSIONS, SkillManifest, SkillNotFound
 from jarvis.skills.registry import BUILTIN_PACKAGE, Registry
@@ -18,6 +19,7 @@ BUILTINS = {
     "alert_status": alert_status,
     "clock": clock,
     "cluster_status": cluster_status,
+    "lights": lights,
     "search": search,
     "open_app": open_app,
     "play": play,
@@ -49,8 +51,8 @@ def test_registry_discovers_the_builtins(config, tmp_path):
     # edge tools a device declared live under `data/remote/tools`.
     reg = Registry.discover(replace(config, data_dir=tmp_path), packages=(BUILTIN_PACKAGE,))
     assert reg.names() == [
-        "alert_status", "clock", "cluster_status", "explain_that", "force_update_watch", "note",
-        "open_app", "play", "quiet_time", "recall", "remember", "search", "security_news",
+        "alert_status", "clock", "cluster_status", "explain_that", "force_update_watch", "lights",
+        "note", "open_app", "play", "quiet_time", "recall", "remember", "search", "security_news",
         "silence_that", "update_watch", "watch_power",
     ]
 

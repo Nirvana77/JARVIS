@@ -133,6 +133,19 @@ def test_knowledge_intents_classify_and_leave_search_alone(trained_with_builtins
         assert clf.predict(junk)[0] == UNKNOWN
 
 
+def test_lights_take_the_home_assistant_requests(trained_with_builtins):
+    """"Turn off all my home assistant lights" is the `lights` builtin, and a
+    neighbour of it ("check the cluster", "what time is it") is not."""
+    clf = trained_with_builtins
+    for text in ("turn off all my home assistant lights", "turn off all the lights",
+                 "switch the lights off", "lights off", "turn on the lights"):
+        label, conf = clf.predict(text)
+        assert label == "lights", f"{text!r} -> {label} ({conf:.2f})"
+    for text, other in {"check the kubernetes status": "cluster_status",
+                        "what time is it": "clock"}.items():
+        assert clf.predict(text)[0] == other
+
+
 def test_gibberish_is_unknown(trained):
     clf, _, _ = trained
     for junk in ("asdf qwer zxcv", "blorp gnnn wibble frotz", ""):

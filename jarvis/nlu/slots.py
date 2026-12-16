@@ -109,6 +109,8 @@ _SLOT_KEY: dict[str, str] = {
     "forget_fact": "query",
     # M9: the whole sentence; the skill reads the duration (or "again") from it
     "quiet_time": "duration",
+    # the whole sentence; the skill reads "on" or "off" from it
+    "lights": "command",
 }
 
 _TRAILING_NOTE = re.compile(r"\s+notes?$", re.IGNORECASE)
