@@ -465,6 +465,9 @@ Rules worth knowing before changing things:
   into develop and pushes itself** once its tests pass: the owner's
   decision, and the one exception to "merging is the owner's call". On in
   one brain only (`[claude_code]`, the pod); `JARVIS_BRIDGE_TOKEN` in `.env`.
+  `[claude_code] name` is what JARVIS calls it ("Friday"), and "how is
+  Friday getting on?" is caught by that name before the classifier
+  (`_progress_asked`) and answered from the bridge's `GET /progress`.
 - **The sandbox gets no secrets.** `factory.sandbox.sandbox_env` is a short
   allowlist plus `JARVIS_SANDBOX=1`, under which `jarvis.config` does not read
   `.env`. Never pass the brain's environment to sandboxed code: on this machine

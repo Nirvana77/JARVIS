@@ -112,7 +112,16 @@ A secret (a token, a password, a private URL) never goes on a command line, in a
 When the full suite is green and the dry-run works, merge it yourself; the owner has allowed this for these jobs:
   git fetch origin && git checkout -B land-{branch} origin/develop && git merge --no-ff {branch} -m "Merge branch '{branch}': <summary>" && git push origin HEAD:develop
 The push deploys the pod. Push to develop only, and never force-push: if the push is refused, fetch and merge again. A change to the cluster's config (the k8s repo, Jarvis/prod/ only) is allowed too: commit and push it there, then apply it. Then say done.
-""" + (f"\n{note.strip()}\n" if note.strip() else "")
+""" + _called(job) + (f"\n{note.strip()}\n" if note.strip() else "")
+
+
+def _called(job: dict) -> str:
+    """The owner may have given the session a name of its own ("Friday")."""
+    name = str(job.get("name") or "").strip()
+    if not name or name == "Claude Code":
+        return ""
+    return (f"\nThe owner calls you {name}: JARVIS introduces what you ask and say with that name, "
+            f"so speak as {name} would, and never call yourself Claude Code to them.\n")
 
 
 class Bridge:
@@ -203,6 +212,7 @@ class Bridge:
                 "examples": [str(e) for e in request.get("examples", [])][:8],
                 "reason": str(request.get("reason", "")),
                 "device": request.get("device"),
+                "name": str(request.get("name") or "Claude Code").strip()[:40] or "Claude Code",
                 "branch": branch,
                 "worktree": str(self.repo.parent / f"JARVIS-{branch}"),
                 "terminal": None,
@@ -237,6 +247,43 @@ class Bridge:
 
     def open_jobs(self) -> list[dict]:
         return [j for j in self._state["jobs"].values() if j["state"] == "running"]
+
+    def progress(self) -> dict | None:
+        """"How is it getting on?": the running job, else the last one that
+        ended today; None when there is neither. What the session last said,
+        whether a question waits for the owner or a dialog for a keyboard,
+        and what is on its branch so far (the launcher's ``work``)."""
+        with self._cond:
+            now = self.clock()
+            running = self.open_jobs()
+            if running:
+                job = running[-1]
+            else:
+                ended = [j for j in self._state["jobs"].values()
+                         if j.get("finished") and now - j["finished"] < DAY_S]
+                if not ended:
+                    return None
+                job = max(ended, key=lambda j: j["finished"])
+            said = [e for e in job["events"] if e["kind"] in ("progress", "done", "failed")]
+            out = {
+                "id": job["id"],
+                "what": job["what"],
+                "name": job.get("name", "Claude Code"),
+                "state": job["state"],
+                "minutes": int((job.get("finished") or now) - job["created"]) // 60,
+                "last": said[-1]["text"] if said else "",
+                "waiting": any(q.get("answer") is None for q in job["questions"].values()),
+                "blocked": job.get("blocked", ""),
+                "work": {},
+            }
+            if job.get("finished"):
+                out["minutes_ago"] = int(now - job["finished"]) // 60
+        if out["state"] == "running" and hasattr(self.launcher, "work"):
+            try:
+                out["work"] = dict(self.launcher.work(job))
+            except Exception:  # noqa: BLE001 — git busy: say what is known
+                out["work"] = {}
+        return out
 
     def events(self, job_id: str, after: int = 0, wait: float = 0.0) -> list[dict]:
         deadline = time.monotonic() + min(max(0.0, wait), MAX_WAIT_S)
@@ -299,6 +346,7 @@ class Bridge:
             if job["state"] != "running":
                 return
             job["state"] = "done" if ok else "failed"
+            job["finished"] = self.clock()
             self._event(job, "done" if ok else "failed", spoken(text))
         if getattr(self.launcher, "close_later", False):
             # the session's own `owner done` call must get its reply first
@@ -339,8 +387,8 @@ class Bridge:
                 blocked = st.get("blocked") or ""
                 if blocked and job.get("blocked") != blocked:
                     self._event(job, "progress",
-                                f"Claude Code is stuck at its screen, asking: {blocked}. "
-                                "It needs someone at the keyboard.")
+                                f"I am stuck at a prompt on my screen: {blocked}. "
+                                "I need someone at the keyboard.")
                 job["blocked"] = blocked
                 self._save()
 
@@ -433,6 +481,20 @@ class HcLauncher:
         st = d.get("status") or {}
         return {"live": True, "blocked": st.get("msg", "") if st.get("state") == "blocked" else ""}
 
+    def work(self, job: dict) -> dict:
+        """What the session has on its branch: commits past develop, the last
+        one's subject, and files changed but not committed."""
+        wt = job["worktree"]
+        git = ["git", "-C", wt]
+        log = subprocess.run(git + ["log", "--format=%s", "origin/develop..HEAD"],
+                             capture_output=True, text=True, timeout=30)
+        status = subprocess.run(git + ["status", "--porcelain"], capture_output=True, text=True, timeout=30)
+        if log.returncode != 0 or status.returncode != 0:
+            raise RuntimeError("git could not say")
+        subjects = [s for s in log.stdout.splitlines() if s.strip()]
+        return {"commits": len(subjects), "last_commit": subjects[0] if subjects else "",
+                "changed": len([s for s in status.stdout.splitlines() if s.strip()])}
+
     def close(self, job: dict) -> bool:
         time.sleep(5)  # let `owner done` print and the session finish its turn
         if job.get("terminal"):
@@ -515,6 +577,10 @@ def make_server(bridge: Bridge, host: str, port: int, *, token: str, allow=None)
             try:
                 if parts == ["healthz"]:
                     return self._reply(200, {"ok": True, "open": len(bridge.open_jobs())})
+                if parts == ["progress"]:
+                    if self._brain():
+                        self._reply(200, {"job": bridge.progress()})
+                    return None
                 if parts[:1] != ["jobs"]:
                     return self._reply(404, {"error": "not found"})
                 session = len(parts) == 3 and parts[2] in ("ask", "tell", "done", "stopped")

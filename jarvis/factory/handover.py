@@ -25,8 +25,10 @@ class HandoverUnavailable(Exception):
 
 
 class BridgeClient:
-    def __init__(self, url: str, token: str, *, timeout_s: float = 10.0) -> None:
+    def __init__(self, url: str, token: str, *, name: str = "Claude Code", timeout_s: float = 10.0) -> None:
         self.url = url.rstrip("/")
+        #: what JARVIS calls the session (``[claude_code] name``)
+        self.name = name
         self._headers = {"Authorization": f"Bearer {token}"}
         self.timeout_s = timeout_s
 
@@ -58,6 +60,11 @@ class BridgeClient:
             timeout=wait + self.timeout_s,
         ).get("events", []))
 
+    def progress(self) -> dict | None:
+        """The running job (or the last one today), with what it last said and
+        what is on its branch; None when nothing was handed over."""
+        return self._call("GET", "/progress").get("job")
+
     def answer(self, job_id: str, qid: str, text: str) -> None:
         self._call("POST", f"/jobs/{job_id}/answer", body={"qid": qid, "text": text})
 
@@ -67,7 +74,7 @@ def build_bridge(config) -> BridgeClient | None:
     cc = config.claude_code
     if not (cc.enabled and cc.url and config.bridge_token):
         return None
-    return BridgeClient(cc.url, config.bridge_token)
+    return BridgeClient(cc.url, config.bridge_token, name=cc.name)
 
 
 class HandoverState:

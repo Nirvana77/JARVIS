@@ -277,6 +277,40 @@ def _learn_asked(text: str) -> str | None:
     return what or None
 
 
+#: "How is Friday getting on?" (M12): the name is the owner's to choose
+#: (``[claude_code] name``), so the classifier was never trained on it and the
+#: question is caught by name, like a request to learn.
+_PROGRESS_FORMS = (
+    r"how(?:'s|\s+is|\s+are)\s+{who}\s+(?:doing|getting\s+on|coming\s+along|going|progressing|"
+    r"getting\s+along)",
+    r"what(?:'s|\s+is)\s+{who}\s+(?:doing|up\s+to|working\s+on)",
+    r"(?:any\s+)?(?:news|word|update)s?\s+(?:from|on)\s+{who}",
+    r"how\s+far\s+(?:along\s+)?is\s+{who}",
+    r"check\s+(?:on|in\s+(?:on|with))\s+{who}",
+    r"(?:how(?:'s|\s+is)|what(?:'s|\s+is))\s+the\s+progress",
+)
+
+
+def _progress_asked(text: str, name: str) -> bool:
+    """Whether the owner asks how the Claude Code session is getting on."""
+    names = {n for n in (name.strip(), "Claude Code", "Claude") if n}
+    who = "(?:" + "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in sorted(names, key=len, reverse=True)) + ")"
+    body = text.strip().rstrip(".!?").strip()
+    body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
+    return any(re.fullmatch(form.format(who=who) + r"(?:\s+(?:now|so\s+far|today|then))?", body, re.IGNORECASE)
+               for form in _PROGRESS_FORMS)
+
+
+def _minutes_said(m: int) -> str:
+    if m < 1:
+        return "a moment"
+    if m < 60:
+        return "a minute" if m == 1 else f"{m} minutes"
+    h, rest = divmod(m, 60)
+    hours = "an hour" if h == 1 else f"{h} hours"
+    return hours if rest < 5 else f"{hours} and {rest} minutes"
+
+
 _YOURS = {"my": "your", "me": "you", "i": "you", "mine": "yours", "myself": "yourself", "i'm": "you're"}
 
 
@@ -930,6 +964,9 @@ class Orchestrator:
         return "reply" if action == "none" else action
 
     async def handle(self, label: str, text: str, confidence: float = 1.0) -> None:
+        if not self.standby and _progress_asked(text, self._helper_name()):
+            await self._claude_progress(text)
+            return
         if not self.standby and (what := _learn_asked(text)) is not None:
             # taken at its word: whatever the classifier guessed, no reasoner
             await self._asked_to_learn(text, what)
@@ -2604,8 +2641,59 @@ class Orchestrator:
 
     # -- M12: what the factory cannot build, Claude Code builds -------------------------
 
+    def _helper_name(self) -> str:
+        """What JARVIS calls Claude Code: ``[claude_code] name``, e.g. "Friday"."""
+        return str(getattr(self.handover, "name", "") or "").strip() or "Claude Code"
+
+    async def _claude_progress(self, text: str) -> None:
+        """"How is Friday getting on?": what the bridge knows of the running
+        session (or the last one today), said in a few sentences."""
+        name = self._helper_name()
+        if self.handover is None:
+            await self._speak(self._named_line("claude_unplugged", "{name} is not connected to me, sir."))
+            return
+        try:
+            job = await asyncio.to_thread(self.handover.progress)
+        except _handover.HandoverUnavailable as exc:
+            log.warning("progress of Claude Code: %s", exc)
+            await self._speak(self._named_line("claude_unreachable", "I can't reach {name} just now, sir."))
+            return
+        if not job:
+            await self._speak(self._named_line("claude_idle", "{name} has nothing of mine to work on, sir."))
+            return
+        what = _yours(str(job.get("what", "")).strip().rstrip("."))
+        last = str(job.get("last") or "").strip()
+        state = job.get("state")
+        if state == "running":
+            parts = [f"{name} is still learning to {what}, sir, {_minutes_said(int(job.get('minutes', 0)))} in."]
+            if job.get("blocked"):
+                parts.append("It is stuck at a prompt on its screen and needs someone at the keyboard.")
+            elif job.get("waiting"):
+                parts.append("It is waiting for your answer to its question.")
+            work = job.get("work") or {}
+            commits = int(work.get("commits") or 0)
+            if commits:
+                subject = str(work.get("last_commit") or "").replace("`", "").strip()
+                line = f"{commits} commit{'s' if commits != 1 else ''} so far"
+                parts.append(f"{line}, the last: {subject}." if subject else f"{line}.")
+            elif work.get("changed"):
+                n = int(work["changed"])
+                parts.append(f"{n} file{'s' if n != 1 else ''} changed, nothing committed yet.")
+            if last and not job.get("blocked"):
+                parts.append(f"Its last word: {last}")
+            await self._speak(" ".join(parts))
+            return
+        ago = _minutes_said(int(job.get("minutes_ago", 0)))
+        if state == "done":
+            await self._speak(f"{name} finished learning to {what} {ago} ago, sir. {last}".strip())
+        else:
+            await self._speak(f"{name} gave up on learning to {what}, sir. {last}".strip())
+
+    def _named_line(self, key: str, default: str) -> str:
+        return self.persona.line(key, default).replace("{name}", self._helper_name())
+
     def _line_with(self, key: str, default: str, text: str) -> str:
-        line = self.persona.line(key, default)
+        line = self._named_line(key, default)
         return line.replace("{text}", text) if "{text}" in line else f"{line} {text}".strip()
 
     async def _hand_over(self, request: LearningRequest, reason: str, origin: str | None) -> None:
@@ -2621,6 +2709,7 @@ class Orchestrator:
             "examples": list(spec.examples) if spec is not None else [],
             "reason": reason,
             "device": origin,
+            "name": self._helper_name(),
         }
         try:
             job = await asyncio.to_thread(self.handover.start, body)
@@ -2630,9 +2719,9 @@ class Orchestrator:
             return
         log.info("handed %s to Claude Code: job %s, branch %s", request.name, job["id"], job.get("branch"))
         self.handover_state.set(job["id"], after=0, device=origin)
-        self._queue_notice(self.persona.line(
+        self._queue_notice(self._named_line(
             "handed_over",
-            "That one is beyond my workshop, sir, so I've handed it to Claude Code. "
+            "That one is beyond my workshop, sir, so I've handed it to {name}. "
             "I'll pass on anything it asks.",
         ))
         self._follow_handover(job["id"], 0, origin)
@@ -2674,20 +2763,20 @@ class Orchestrator:
         kind, text = event.get("kind"), str(event.get("text", "")).strip()
         log.info("Claude Code job %s: %s %r", job_id, kind, text)
         if kind == "question":
-            answer = await self._ask_free(self._line_with("claude_asks", "Claude Code asks, sir: {text}", text))
+            answer = await self._ask_free(self._line_with("claude_asks", "{name} asks, sir: {text}", text))
             try:
                 await asyncio.to_thread(self.handover.answer, job_id, event.get("qid", ""), answer)
             except _handover.HandoverUnavailable as exc:
                 log.warning("could not pass the answer to Claude Code job %s: %s", job_id, exc)
             return False
         if kind == "progress":
-            self._queue_notice(self._line_with("claude_says", "From Claude Code, sir: {text}", text))
+            self._queue_notice(self._line_with("claude_says", "From {name}, sir: {text}", text))
             return False
         if kind == "done":
-            self._queue_notice(self._line_with("claude_done", "Claude Code has finished, sir. {text}", text))
+            self._queue_notice(self._line_with("claude_done", "{name} has finished, sir. {text}", text))
             return True
         if kind == "failed":
-            self._queue_notice(self._line_with("claude_failed", "Claude Code could not do it, sir. {text}", text))
+            self._queue_notice(self._line_with("claude_failed", "{name} could not do it, sir. {text}", text))
             return True
         return False  # "started", or anything newer than this brain
 
