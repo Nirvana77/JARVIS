@@ -30,12 +30,22 @@ to Claude Code ("Friday") through the bridge, which merges to `develop`; the
 builder turns `develop` into the pod image and the watch firmware, on the CPU
 node. The manifests are in the `k8s` repo, `Jarvis/` and `BuildKit/`.
 
+The **Voice PE** (Home Assistant's own satellite, M10) is the one device that
+does not talk to the brain directly: Home Assistant hears it ("Hey Jarvis"),
+transcribes it with Wyoming Whisper, hands the text to JARVIS through the
+`jarvis` conversation agent (`integrations/homeassistant/`, `POST /converse`
+on the hooks port) and speaks the answer with Wyoming Piper on the Voice PE
+itself. To JARVIS it is a room like any other, called `voice-pe`: when it and
+the laptop both hear one request, the first copy to arrive is answered and
+the other dropped. The Wyoming pods are in the `k8s` repo's `Voice/`.
+
 ```mermaid
 flowchart LR
     subgraph rooms["In the rooms"]
         watch["ESP32-S3 watch<br/>edge 'watch'"]
         laptop["Living-room laptop<br/>edge 'livingroom', wake word on the laptop"]
         nest["Nest Mini<br/>announcements via Music Assistant on the rp4"]
+        vpe["Voice PE<br/>'Hey Jarvis' on the device, bedroom"]
     end
 
     subgraph kevinai["kevin-ai: k3s node, Ryzen 7700X + GPU"]
@@ -50,6 +60,7 @@ flowchart LR
         ollama["Ollama (GPU)<br/>qwen3:8b reasoner"]
         bridge["Claude bridge 'Friday'<br/>systemd --user, :8767"]
         builder["jarvis-builder"]
+        wyoming["wyoming-whisper + wyoming-piper<br/>ns voice, for Home Assistant"]
     end
 
     subgraph cpu["cpu-worker-3: k3s node, role=cpu-heavy"]
@@ -57,7 +68,7 @@ flowchart LR
     end
 
     subgraph other["Elsewhere"]
-        ha["Home Assistant"]
+        ha["Home Assistant (rp4)<br/>pipeline 'JARVIS', agent jarvis"]
         am["Alertmanager"]
         news["cybernews"]
         claude["Anthropic API<br/>skill factory only"]
@@ -72,6 +83,9 @@ flowchart LR
     dev & pod --> whisper & voder & ollama
     dev & pod --> ha & news & claude
     am -- alerts --> lb
+    vpe -- audio --> ha
+    ha -- speech to text, text to speech --> wyoming
+    ha -- "POST /converse (text)" --> lb
     nest -. fetches announcement WAV .-> lb
     pod -- "what the factory cannot build" --> bridge
     bridge -- merges, pushes --> gh

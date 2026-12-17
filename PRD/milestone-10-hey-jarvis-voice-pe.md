@@ -80,8 +80,30 @@ Decided while building it:
   conversation waits for the floor silently, and if it does not get it
   within the limit it answers that JARVIS is talking in another room, and
   is **cancelled**: nobody would hear it run later.
-- Until part C, the Voice PE still answers through Home Assistant's own
-  agent, so the duplicate answers go on until then.
+- **Part C, live the same evening**: the `jarvis` integration
+  (`integrations/homeassistant/`) is installed on the rp4 and set up for the
+  pod brain through jarvis-lb (`http://192.168.0.10:30766`, entry "JARVIS
+  (voice-pe)", entity `conversation.jarvis_voice_pe`). The pipeline "JARVIS"
+  now runs faster-whisper → **JARVIS** → Piper. The token is
+  `JARVIS_CONVERSE_TOKEN`, made by `scripts/set-converse-token` (in `.env`
+  and the pod's Secret). Checked live: the config flow refuses a wrong
+  token; "what time is it" through `conversation/process` (0.3 s) and a
+  full pipeline run from text to Piper audio both come back as JARVIS; the
+  pod logged `floor: livingroom -> voice-pe`, the laptop and the Voice PE
+  sharing one floor.
+  The plan asked for a test against `pytest-homeassistant-custom-component`;
+  not done: it pins a whole Home Assistant, and watchtower moves the rp4's
+  under it anyway. Instead `client.py` holds the wire format with no Home
+  Assistant import and is tested against the real hooks listener
+  (`tests/test_ha_integration.py`), and the Home Assistant half is checked
+  by importing it in the rp4's own container before each restart.
+- **Where answers are spoken (owner, 2026-12-17): where the owner is.** The Voice
+  PE's home is the **bedroom**; there it answers on its own speaker, which a
+  pipeline does anyway. In the **living room** the Nest is the speaker.
+  For a Voice PE answer that is moot while it stands in the bedroom; it
+  decides part D's announcements (`[home] room_speakers`: bedroom → the
+  Voice PE, living room → the Nest). For now the Voice PE stands next to the
+  laptop in the living room for the side-by-side check, and moves after.
 
 ## Parts, in build order
 
@@ -228,11 +250,8 @@ Dry-run (CLAUDE.md step 4), on the real device:
 
 1. **Buy the device**: one Voice PE (about €60), from the Home Assistant
    shop or a reseller. Where will it stand, in the same room as the Nest?
-2. **Where answers are spoken**: on the Voice PE's own small speaker (instant,
-   in sync with the conversation), or on the Nest (better sound, but music
-   pauses for every answer)? Recommended: **answers on the Voice PE,
-   announcements on both**. Or plug the Voice PE's 3.5 mm out into a better
-   speaker.
+2. ~~**Where answers are spoken**~~ Answered 2026-12-17: where the owner is
+   (Status): the Voice PE in the bedroom, the Nest in the living room.
 3. **Which brain**: `/converse` goes through jarvis-lb like everything else,
    so the dev brain when it runs, else the pod. Fine as it is?
 4. **The CPU server**: its node name, for part A's `nodeSelector`. This is

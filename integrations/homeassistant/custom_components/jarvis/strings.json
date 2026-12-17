@@ -1,0 +1,22 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "JARVIS",
+        "description": "The JARVIS brain's attention hooks (jarvis-lb), and the JARVIS_CONVERSE_TOKEN from its .env.",
+        "data": {
+          "url": "Brain URL",
+          "token": "Converse token",
+          "device_id": "Device id (what JARVIS keeps this agent's memory under)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the JARVIS brain at that URL.",
+      "invalid_auth": "The brain refused that token."
+    },
+    "abort": {
+      "already_configured": "This brain and device id are already set up."
+    }
+  }
+}
