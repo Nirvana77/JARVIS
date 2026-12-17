@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Make JARVIS_CONVERSE_TOKEN (M10: what Home Assistant's `jarvis` conversation
+# agent sends to POST /converse) and store it in both places a brain reads it
+# from, then restart the pod so it picks it up:
+#
+#   - the repo's .env                       (the dev brain: ./jarvis-run serve)
+#   - the k8s Secret jarvis/jarvis-env      (the pod brain)
+#
+#   scripts/set-converse-token
+#
+# A new random token every run: run it again to revoke the old one (and give
+# Home Assistant's JARVIS integration the new one: Settings → Devices &
+# services → JARVIS → Reconfigure, or delete and re-add it).
+#
+# The token is never printed and never on a command line (where `ps` would
+# show it): kubectl reads it from a file in a private temp directory removed
+# on exit. Read it from .env when Home Assistant needs it.
+#
+# Environment: DRY_RUN=1 changes nothing; JARVIS_ENV_FILE, JARVIS_NAMESPACE
+# override the defaults; NO_WAIT=1 skips waiting for the pod (tests).
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+env_file="${JARVIS_ENV_FILE:-$here/.env}"
+ns="${JARVIS_NAMESPACE:-jarvis}"
+secret=jarvis-env
+deploy=jarvis-brain
+key=JARVIS_CONVERSE_TOKEN
+dry="${DRY_RUN:-0}"
+
+say()  { printf '%s\n' "$*"; }
+fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+command -v python3 >/dev/null || fail "python3 is not installed"
+[ "$dry" = 1 ] || command -v kubectl >/dev/null || fail "kubectl is not installed"
+
+if [ "$dry" = 1 ]; then
+    say "  (dry run) would make a new $key, set it in $env_file and secret $ns/$secret, and restart deploy/$deploy"
+    exit 0
+fi
+
+tmp="$(umask 077 && mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+python3 -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > "$tmp/token"
+
+# -- .env --------------------------------------------------------------------------
+python3 - "$env_file" "$key" "$tmp/token" <<'PY'
+import os, sys
+path, key, token_file = sys.argv[1:4]
+token = open(token_file, encoding="utf-8").read()
+lines = open(path, encoding="utf-8").read().splitlines() if os.path.exists(path) else []
+kept = [l for l in lines if not l.strip().startswith(f"{key}=")]
+replaced = len(kept) != len(lines)
+kept.append(f'{key}="{token}"')
+tmp = path + ".tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    fh.write("\n".join(kept) + "\n")
+os.replace(tmp, path)
+os.chmod(path, 0o600)
+print(f"✓ {'replaced' if replaced else 'added'} {key} in {path}")
+PY
+
+# -- the pod's Secret ----------------------------------------------------------
+python3 - "$key" "$tmp/token" > "$tmp/patch.json" <<'PY'
+import base64, json, sys
+token = open(sys.argv[2], encoding="utf-8").read().encode()
+print(json.dumps({"data": {sys.argv[1]: base64.b64encode(token).decode()}}))
+PY
+kubectl -n "$ns" patch secret "$secret" --type merge --patch-file "$tmp/patch.json" >/dev/null
+say "✓ $key set in secret $ns/$secret"
+
+say "Restarting the pod brain (the edges reconnect by themselves) …"
+kubectl -n "$ns" rollout restart "deploy/$deploy" >/dev/null
+if [ "${NO_WAIT:-0}" != 1 ]; then
+    kubectl -n "$ns" rollout status "deploy/$deploy" --timeout=15m >/dev/null
+    for _ in $(seq 1 120); do
+        line=$(kubectl -n "$ns" logs "deploy/$deploy" -c brain 2>/dev/null | grep -m1 'converse: ' || true)
+        [ -n "$line" ] && break
+        sleep 5
+    done
+    case "$line" in
+        *"converse: on"*) say "✓ the pod brain takes /converse" ;;
+        *) say "! the pod did not say 'converse: on': kubectl -n $ns logs deploy/$deploy -c brain" ;;
+    esac
+fi
+say "The dev brain reads .env when it starts: restart ./jarvis-run serve to give it the token too."

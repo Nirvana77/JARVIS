@@ -164,7 +164,10 @@ the `anthropic-workspace-id` header; needed only for identity-linked keys),
 Twingate) and `JARVIS_HOOK_TOKEN` (M9: the bearer token Alertmanager sends to
 the attention hooks), `JARVIS_BRIDGE_TOKEN` (M12: the bearer token between the brain and the Claude
 bridge, on both ends), `JARVIS_CONVERSE_TOKEN` (M10: what Home Assistant's
-`jarvis` conversation agent sends to `POST /converse` on the hooks port), `JARVIS_GITHUB_TOKEN` (M8: a fine-grained token,
+`jarvis` conversation agent sends to `POST /converse` on the hooks port;
+`scripts/set-converse-token` makes one and puts it in `.env` and the pod's
+Secret; the agent itself is `integrations/homeassistant/`, installed on the
+rp4), `JARVIS_GITHUB_TOKEN` (M8: a fine-grained token,
 contents:write on this repo only, with which JARVIS pushes its own builtin
 rewrites to `jarvis/self`; `scripts/set-github-token` puts it in `.env` and
 the pod's `jarvis-env` Secret and restarts the pod, without the token ever
