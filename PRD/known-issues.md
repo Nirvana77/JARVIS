@@ -383,3 +383,29 @@ something cheaper; worth doing if it shows up again.
 It did, the same day, on `answer-in-10s` (again unrelated: the reasoner and
 the hold window), and the full run straight after passed. Two failures in
 three full runs: it is the next thing to fix in the test suite.
+
+## 24. A Voice PE turn's late lines are not said anywhere
+
+**Seen:** 2026-12-17, building M10 part B (`POST /converse`).
+**Status:** open, by design until M10 part D.
+
+A `/converse` turn returns what JARVIS said in it, within
+`CONVERSE_TIMEOUT_S` (25 s, Home Assistant's agent limit is about 30 s).
+Anything said after the answer went back goes nowhere: a turn that ran past
+the limit (the answer was `HOLDING`, "I'm working on it, sir."), a background
+learning job's notice, and the standby line. `TextConnection.send` logs each
+as `said after its /converse answer, not delivered`. The standby line is
+right to drop; the other two should be announced on the Voice PE
+(`assist_satellite.announce`), which is part D's speaker work.
+
+## 25. A learned skill's line comes back as "Sir. Heads."
+
+**Seen:** 2026-12-17, the M10 dry-run: "flip a coin" answered "Sir. Heads."
+(and, before fillers were turned off for text rooms, "Bear with me, sir.
+Sir. Heads."). The learned `flip_a_coin` skill returns "Heads." and is not
+declared in the persona's voice, so `persona.phrase` rewrites it through the
+local LLM, which prepended "Sir." as a sentence of its own. Same on the
+watch; not the Voice PE's doing. The rewrite keeps every content word, so the
+fact check in `jarvis/core/voice.py` passes it. Either the factory should
+write learned skills in voice (it is meant to: `claude_client.VoiceGuide`) or
+the rewrite should be told a one-word answer needs no address.

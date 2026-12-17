@@ -553,6 +553,9 @@ class Config:
     #: Alertmanager sends to the hooks listener. Never in config.toml, never logged.
     ha_token: str | None = field(default=None, repr=False)
     hook_token: str | None = field(default=None, repr=False)
+    #: M10 (.env only): JARVIS_CONVERSE_TOKEN, what Home Assistant's `jarvis`
+    #: conversation agent sends to POST /converse. Not the Alertmanager one.
+    converse_token: str | None = field(default=None, repr=False)
     #: M12 (.env only): JARVIS_BRIDGE_TOKEN, the Claude bridge's bearer token
     bridge_token: str | None = field(default=None, repr=False)
 
@@ -982,6 +985,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         hf_token=hf_token,
         ha_token=os.getenv("HA_TOKEN") or None,
         hook_token=os.getenv("JARVIS_HOOK_TOKEN") or None,
+        converse_token=os.getenv("JARVIS_CONVERSE_TOKEN") or None,
         bridge_token=os.getenv("JARVIS_BRIDGE_TOKEN") or None,
         anthropic_api_key=anthropic_api_key,
         github_token=os.getenv("JARVIS_GITHUB_TOKEN") or None,
