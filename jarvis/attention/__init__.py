@@ -420,9 +420,12 @@ def _duration(minutes: float) -> str:
     return f"{minutes} minutes"
 
 
-def build_attention(config, *, voder=None, notify=None, busy=lambda: False, rooms=None):
+def build_attention(config, *, voder=None, notify=None, busy=lambda: False, rooms=None,
+                    converse=None):
     """The loop, its speaker and its hooks listener, from config — or None
-    when ``[attention] enabled`` is off. ``(attention, hooks)``."""
+    when ``[attention] enabled`` is off. ``(attention, hooks)``. ``converse``
+    (M10): ``RemoteServer.converse``, served as POST /converse on the same
+    listener when JARVIS_CONVERSE_TOKEN is set."""
     import socket
 
     from jarvis.attention.announce import Announcer
@@ -455,5 +458,6 @@ def build_attention(config, *, voder=None, notify=None, busy=lambda: False, room
     )
     hooks = Hooks(token=config.hook_token, on_alerts=attention.receive_alerts,
                   audio_dir=directory / "audio", host=config.attention.hooks_host,
-                  port=config.attention.hooks_port)
+                  port=config.attention.hooks_port,
+                  converse=converse, converse_token=config.converse_token)
     return attention, hooks

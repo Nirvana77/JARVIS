@@ -30,6 +30,59 @@ Home Assistant does what it is good at: the wake word device, the audio
 pipeline and the satellite. JARVIS does what it is for: understanding and
 answering. The two meet at **text**, one turn at a time.
 
+## Status
+
+**2026-12-17: the device is set up, and part B is built** (branch
+`m10-converse`).
+
+- **The device**: the owner's Voice PE is on the home Wi-Fi, adopted in Home
+  Assistant (ESPHome), area Living Room, firmware 24.10.15 → 26.9.0, wake
+  word **"Hey Jarvis"**, assistant: the pipeline **"JARVIS"**.
+- **Part A, changed**: the Wyoming services run on **kevin-ai**, not the CPU
+  node (k8s repo `Voice/`): Piper took ~3× as long per sentence on
+  cpu-worker-3, and every answer waits on it. `wyoming-whisper` (`base.en`,
+  CPU, ~0.4 s) on NodePort 30300, `wyoming-piper` (`en_GB-alan-medium`,
+  ~60 ms warm) on 30200; added in Home Assistant as two Wyoming
+  integrations. The pipeline "JARVIS" uses them with Home Assistant's own
+  conversation agent until part C replaces it.
+- **Part B**: `POST /converse` on the hooks listener, token
+  `JARVIS_CONVERSE_TOKEN`. The Voice PE is a **text room**
+  (`RemoteServer.converse`, `TextConnection`): one turn of the real
+  orchestrator as device `voice-pe`, its lines collected as text, taking the
+  floor like any room (M11). Dry-run on the real brain (other ports, a copy of
+  `data/`): the clock, the cluster status, a learned skill, a reasoner answer,
+  and "turn of the lights" → "On or off, sir?" → "off" → "Did you mean
+  'lights off', sir?" → "yes", each a `/converse` call with
+  `continue_conversation` set while a question was open. 0.3–1.5 s a turn;
+  the brain's thread count flat (65–68) across twelve turns.
+
+Decided while building it:
+
+- **The owner's success criterion: two devices in one room give one
+  answer.** The laptop's wake word and the Voice PE's both fire on one "Hey
+  Jarvis" (seen live on 2026-12-17: both answered). Of the two options the
+  owner gave (ignore one, or combine the two microphones), **ignore one**:
+  Home Assistant hands JARVIS the Voice PE's text, never its audio, so
+  there are no two recordings to combine. Whichever copy reaches the brain
+  first is the turn; the other is dropped without a word (no "One moment"
+  either). The copies are compared without the address ("Hey Jarvis, turn
+  off the lights" from the laptop, "turn off the light" from Home
+  Assistant: `same_request`, plurals aside four words in five) and within
+  `SAME_REQUEST_S` (6 s), because the Voice PE's copy comes later than the
+  laptop's. Tests: `tests/test_converse.py`, the last section. Still to check
+  live, with both devices side by side.
+- **No "thinking aloud" in a text room.** Home Assistant speaks only the
+  final answer, where "Bear with me, sir." is just a prefix
+  (`RemoteLink.wants_fillers`). A turn still running at 25 s answers "I'm
+  working on it, sir."; what it says later is not delivered yet (known issue
+  #24, part D).
+- **No "One moment" either**: a request made during another room's
+  conversation waits for the floor silently, and if it does not get it
+  within the limit it answers that JARVIS is talking in another room, and
+  is **cancelled**: nobody would hear it run later.
+- Until part C, the Voice PE still answers through Home Assistant's own
+  agent, so the duplicate answers go on until then.
+
 ## Parts, in build order
 
 ### 0. Spike (half a day, once the device has arrived)
@@ -164,6 +217,9 @@ Dry-run (CLAUDE.md step 4), on the real device:
 - "Hey Jarvis, any alerts" → M9's digest;
 - a mishearing → "Did you mean …?" → "yes" with no second wake word;
 - "Hey Jarvis" while the watch is mid-conversation → the busy line;
+- **one "Hey Jarvis …" with the laptop and the Voice PE side by side → one
+  answer, from one of them** (the owner's criterion, 2026-12-17), ten times
+  in a row, with the request said at different distances from each;
 - a test urgent alert → said on the Voice PE, then "explain it" with no wake
   word;
 - the brain's thread count flat across ten conversations.

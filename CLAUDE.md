@@ -130,7 +130,9 @@ Follow this order for any PRD/milestone item — don't skip or reorder steps:
    are each an `asyncio.to_thread`) and its hooks listener (plain asyncio, no
    thread of its own) — and, since M12, one task per Claude Code job handed
    to the bridge (`Orchestrator._follow`), whose long polls (up to 25 s) are
-   each an `asyncio.to_thread`; a cancelled one ends when its poll returns. A leaked or runaway thread doesn't fail a test on
+   each an `asyncio.to_thread`; a cancelled one ends when its poll returns —
+   and, since M10, `POST /converse` (`RemoteServer.converse`), which starts
+   no thread: it waits on the event loop for the turn it submitted. A leaked or runaway thread doesn't fail a test on
    its own, so check for one explicitly:
    - **Tests**: compare `threading.enumerate()` before and after the code
      under test. A test that starts a thread must leave none behind once it
@@ -161,7 +163,8 @@ the `anthropic-workspace-id` header; needed only for identity-linked keys),
 `JARVIS_EDGE_TOKEN` (edge), `HA_TOKEN` (M9: a Home Assistant long-lived token, reached through
 Twingate) and `JARVIS_HOOK_TOKEN` (M9: the bearer token Alertmanager sends to
 the attention hooks), `JARVIS_BRIDGE_TOKEN` (M12: the bearer token between the brain and the Claude
-bridge, on both ends), `JARVIS_GITHUB_TOKEN` (M8: a fine-grained token,
+bridge, on both ends), `JARVIS_CONVERSE_TOKEN` (M10: what Home Assistant's
+`jarvis` conversation agent sends to `POST /converse` on the hooks port), `JARVIS_GITHUB_TOKEN` (M8: a fine-grained token,
 contents:write on this repo only, with which JARVIS pushes its own builtin
 rewrites to `jarvis/self`; `scripts/set-github-token` puts it in `.env` and
 the pod's `jarvis-env` Secret and restarts the pod, without the token ever

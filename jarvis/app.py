@@ -447,6 +447,7 @@ def run_server_mode(config: Config) -> int:
         config, voder=link.voder, notify=server.notify,
         busy=lambda: bool(built) and built[0].in_session,
         rooms=server,   # M11 part D: said in the room you are in
+        converse=server.converse,   # M10: the Voice PE, through Home Assistant
     )
     orchestrator = build_server_orchestrator(config, link, edges=server.edges, attention=attention)
     built.append(orchestrator)
@@ -456,7 +457,8 @@ def run_server_mode(config: Config) -> int:
             f"· attention: hooks :{config.attention.hooks_port} · "
             f"home: {'Home Assistant' if attention.home else 'unknown (no [home] url / HA_TOKEN)'} · "
             f"speaker: {config.home.speaker or 'watch only'} · "
-            f"news: {'cybernews' if attention.feed else 'off'}",
+            f"news: {'cybernews' if attention.feed else 'off'} · "
+            f"converse: {'on' if config.converse_token else 'off (no JARVIS_CONVERSE_TOKEN)'}",
             flush=True,
         )
     # An edge with new tools (new firmware): learn them in the background; the

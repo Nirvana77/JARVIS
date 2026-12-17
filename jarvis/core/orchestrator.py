@@ -577,6 +577,10 @@ class Orchestrator:
         is already out. False: nothing was said, and nothing more will be."""
         if not line or self._answered():
             return False
+        if not getattr(self.tts, "wants_fillers", True):
+            # M10: a text room (the Voice PE through Home Assistant) hears the
+            # whole answer at the end, where a filler is only a prefix.
+            return False
         log.info("thinking aloud: %r", line)
         # shielded: cancelling the turn's filler must not cut a line in half
         # and let the answer start over it

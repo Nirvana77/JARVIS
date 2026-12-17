@@ -52,8 +52,10 @@ from jarvis.remote.addressing import (
     DeviceModes,
     HoldWindow,
     Mode,
+    Routed,
     apply_mode_command,
     route,
+    strip_address,
 )
 from jarvis.remote.firmware import Firmware, FirmwareStore, refusal
 from jarvis.remote import pairing, powerlog
@@ -127,6 +129,33 @@ class EdgeConnection:
         return True
 
 
+class TextConnection(EdgeConnection):
+    """M10: a room with no socket, microphone or speaker of its own (the Voice
+    PE, through Home Assistant). What JARVIS says to it is collected as text
+    for the /converse answer; it never asks for speech, so ``RemoteLink.say``
+    sends the text and returns without waiting on a playback."""
+
+    def __init__(self, device_id: str) -> None:
+        super().__init__(None, device_id)
+        #: the lines of the /converse call in progress, or None between calls
+        self.lines: list[str] | None = None
+
+    async def send(self, msg: dict) -> bool:
+        if msg.get("type") == P.S2C.TEXT and msg.get("from", "jarvis") != "system":
+            line = (msg.get("text") or "").strip()
+            if not line:
+                return True
+            if self.lines is not None:
+                self.lines.append(line)
+            else:
+                # After the answer went back (a turn past the limit, a
+                # background job's notice): nobody is listening here. M10
+                # part D says these on the Voice PE; until then, logged.
+                log.info("%s: said after its /converse answer, not delivered: %r",
+                         self.device_id, line[:120])
+        return True
+
+
 @dataclass
 class DeviceSession:
     """Per-connection state the server owns: the mode, the hold window, and the
@@ -155,6 +184,11 @@ class DeviceSession:
     follow_up_until: float = float("-inf")
     #: what was announced in this room lately: (text, when), to know it again
     announced: list = field(default_factory=list)
+    #: M10: its utterances arrive whole (Home Assistant's transcript of one
+    #: request), so there is nothing to hold or merge, and no mode commands
+    whole: bool = False
+    #: and one /converse at a time
+    turn_lock: asyncio.Lock | None = None
 
 
 @dataclass(frozen=True)
@@ -254,6 +288,11 @@ class EdgeControl:
 #: hands is the same words heard in two rooms (one "Hey Jarvis" through an
 #: open door), and is dropped rather than queued as a second turn.
 ECHO_S = 2.0
+#: M10: the same *request* heard by two devices in one room (the laptop's
+#: wake word and the Voice PE's both fire on one "Hey Jarvis"). The Voice PE's
+#: copy comes later than the laptop's (its own end-of-speech wait, then Home
+#: Assistant's Whisper), so words that match are one turn for this long.
+SAME_REQUEST_S = 6.0
 
 #: how long a room waits for the floor before its request is given up
 FLOOR_WAIT_S = 90.0
@@ -264,11 +303,39 @@ ONE_MOMENT = "One moment, sir."
 ROOM_STALE_S = 30 * 60.0
 #: and after an announcement there, how long it is heard without the name
 FOLLOW_UP_S = 10.0
+#: M10: the room a /converse caller is unless it says otherwise (the Voice PE)
+CONVERSE_DEVICE = "voice-pe"
+#: Home Assistant gives a conversation agent about 30 s: answer within this
+CONVERSE_TIMEOUT_S = 25.0
+#: what a /converse turn still running at the limit answers
+HOLDING = "I'm working on it, sir."
+#: and one that never got the floor, because another room's conversation ran on
+BUSY = "One moment, sir. I'm in the middle of a conversation in another room."
 
 
 def _words(text: str) -> str:
     """Two transcripts of one sentence, compared: case and punctuation gone."""
     return " ".join(re.findall(r"[a-z0-9']+", (text or "").lower()))
+
+
+def _singular(word: str) -> str:
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
+def same_request(a: str, b: str) -> bool:
+    """Two devices' transcripts (``_words``, the address stripped) of one
+    request. Not only equal: two Whisper models disagree on a word now and
+    then ("turn off the light" / "turn off the lights"). Four in five words
+    shared, both ways, and at least two words."""
+    if a == b:
+        return bool(a)
+    # "light"/"lights", "minute"/"minutes": the commonest disagreement
+    wa, wb = [_singular(w) for w in a.split()], [_singular(w) for w in b.split()]
+    if len(wa) < 2 or len(wb) < 2:
+        return False
+    sa, sb = set(wa), set(wb)
+    return (sum(w in sb for w in wa) / len(wa) >= 0.8
+            and sum(w in sa for w in wb) / len(wb) >= 0.8)
 
 
 #: an announcement is remembered this long, to know it when the room's mic
@@ -344,6 +411,15 @@ class RemoteLink:
         #: line — the one number that says whether a slow turn was the skill,
         #: the voder or neither
         self._turn_started: float | None = None
+        #: M10: how a /converse caller knows its turn is over. ``_took`` counts
+        #: the utterances the orchestrator took (and whose they were); ``_idle``
+        #: counts the times it went back to listening or to standby. A turn is
+        #: over once ``_idle`` has moved past where it stood when the turn's
+        #: utterance was taken.
+        self._took = 0
+        self._took_device: str | None = None
+        self._idle = 0
+        self._idle_at_take = 0
 
     # -- wiring (event loop side) -----------------------------------------
 
@@ -367,6 +443,13 @@ class RemoteLink:
             return True
         orchestrator = self._orchestrator
         return bool(orchestrator is not None and orchestrator.running and not orchestrator.standby)
+
+    @property
+    def wants_fillers(self) -> bool:
+        """M10: "Bear with me, sir." while a turn works is for a room that
+        hears it as it happens, not for a text room, which hears only the
+        whole answer at the end."""
+        return not isinstance(self._connection, TextConnection)
 
     @property
     def floor_free(self) -> bool:
@@ -519,7 +602,14 @@ class RemoteLink:
         """The orchestrator is dropping to standby: say so as a `state`, before
         the standby line goes out as speech. A battery edge powers down on it
         (and may skip that line — it still reports `playbackDone`)."""
+        self._idle += 1
         self.set_state("standby")
+
+    def turn_over(self, device_id: str, took_before: int) -> bool:
+        """M10: an utterance of ``device_id``'s was taken after ``took_before``,
+        and the orchestrator has since gone back to listening or to standby."""
+        return (self._took > took_before and self._took_device == device_id
+                and self._idle > self._idle_at_take)
 
     def set_state(self, value: str) -> None:
         """`idle` / `listening` / `thinking` / `acting` / `speaking` /
@@ -594,6 +684,7 @@ class RemoteLink:
         started = time.monotonic()
         deadline = started + max(0.0, float(grace))
         ceiling = deadline + self.inflight_max_s
+        self._idle += 1
         self._waiting = True
         try:
             while True:
@@ -619,6 +710,10 @@ class RemoteLink:
     def transcribe(self, audio, cancel=None) -> str:
         """Already transcribed, out on the GPU box, before the gate saw it."""
         text, self._pending = self._pending, None
+        if text:
+            self._idle_at_take = self._idle
+            self._took_device = self._device_id
+            self._took += 1
         return text or ""
 
     # -- as "tts" ----------------------------------------------------------
@@ -1502,7 +1597,7 @@ class RemoteServer:
 
     # -- the gate ------------------------------------------------------
 
-    async def _admit(self, session: DeviceSession, text: str, *, woke: bool = False) -> None:
+    async def _admit(self, session: DeviceSession, text: str, *, woke: bool = False) -> str | None:
         """One transcript, through the mode commands and then the gate.
 
         ``woke``: the edge's own wake word fired in this segment (M11). It is
@@ -1512,23 +1607,30 @@ class RemoteServer:
         the transcript still decides what JARVIS acts on, so a false wake
         costs one transcription and nothing else."""
         connection = session.connection
-        routed = route(
-            text,
-            mode=session.mode,
-            names=self.config.addressing.names,
-            # The conversation window: the orchestrator is listening for a
-            # reply, or a fragment of this thought is already being held. Only
-            # this room's conversation counts (M11): another room's open
-            # window must not let this one skip the name.
-            conversation=(self._holds_floor(session) and self.link.conversation)
-            or session.window.held
-            # M11 part D: JARVIS just announced something in this room
-            or self._following_up(session, text),
-            # the wake word fired, or a paused push-to-talk device's hold: a
-            # deliberate call, which ends a pause whatever Whisper wrote
-            deliberate=woke or (session.mode == Mode.IGNORE
-                                and session.previous_mode == Mode.PUSHTOTALK),
-        )
+        if session.whole:
+            # Home Assistant only sends what followed the wake word: addressed
+            # by definition. "Stop listening" there is a request, not this
+            # room's mode (it has no microphone of its own to pause).
+            stripped = strip_address(text, self.config.addressing.names)
+            routed = Routed("jarvis", text=stripped or text.strip(), addressed=True, bare=False)
+        else:
+            routed = route(
+                text,
+                mode=session.mode,
+                names=self.config.addressing.names,
+                # The conversation window: the orchestrator is listening for a
+                # reply, or a fragment of this thought is already being held. Only
+                # this room's conversation counts (M11): another room's open
+                # window must not let this one skip the name.
+                conversation=(self._holds_floor(session) and self.link.conversation)
+                or session.window.held
+                # M11 part D: JARVIS just announced something in this room
+                or self._following_up(session, text),
+                # the wake word fired, or a paused push-to-talk device's hold: a
+                # deliberate call, which ends a pause whatever Whisper wrote
+                deliberate=woke or (session.mode == Mode.IGNORE
+                                    and session.previous_mode == Mode.PUSHTOTALK),
+            )
         if woke and routed.kind == "dropped":
             log.info("woke on %s but not addressed (a false wake?): %r",
                      connection.device_id, text)
@@ -1556,17 +1658,20 @@ class RemoteServer:
 
         if not self._holds_floor(session):
             if not await self._floor_for(session, text, woke=woke):
-                return
+                waiting = session.waiting is not None and not session.waiting.done()
+                return "waiting" if waiting else "dropped"
             connection = session.connection
-        self._said.append((session.connection.device_id, _words(text), time.monotonic()))
+        self._said.append((session.connection.device_id, self._request_words(text),
+                           time.monotonic()))
         self._heard[session.connection.device_id] = self._now()
 
-        if routed.bare:
-            # The name on its own. Nothing to hold and nothing to merge it
-            # with: let the orchestrator answer it now.
-            self.link.submit(text.strip())
+        if routed.bare or session.whole:
+            # The name on its own, or (M10) a whole request from Home
+            # Assistant. Nothing to hold and nothing to merge it with: let the
+            # orchestrator answer it now.
+            self.link.submit(routed.text.strip() if session.whole else text.strip())
             await connection.send(P.state("thinking", session.mode, connection.mic_on))
-            return
+            return "submitted"
 
         session.window.add(routed.text)
         self.link.set_holding(True)
@@ -1630,10 +1735,26 @@ class RemoteServer:
         session.waiting = asyncio.ensure_future(self._wait_for_floor(session, text, woke, now))
         return False
 
+    def _request_words(self, text: str) -> str:
+        """What was asked, without "Hey Jarvis": Home Assistant strips the wake
+        word, the laptop's Whisper writes it down."""
+        stripped = strip_address(text, self.config.addressing.names)
+        return _words(stripped if stripped else text)
+
     def _echo(self, session: DeviceSession, text: str, at: float) -> bool:
-        """Another room said these same words within ECHO_S of ``at``."""
-        words, me = _words(text), session.connection.device_id
-        return any(d != me and w == words and abs(t - at) <= ECHO_S for d, w, t in self._said)
+        """Another device asked the same thing within SAME_REQUEST_S of ``at``:
+        one request heard twice (two rooms through an open door, or M10's two
+        devices in one room), answered once, by whoever heard it first."""
+        words, me = self._request_words(text), session.connection.device_id
+        return any(d != me and abs(t - at) <= SAME_REQUEST_S and same_request(w, words)
+                   for d, w, t in self._said)
+
+    def _quiet_s(self) -> float:
+        """How long a waiting room stays quiet before "One moment": the other
+        device's copy of the same request may yet arrive, and an echo is
+        dropped without a word. Longer with a Home Assistant room (M10),
+        whose copy comes later."""
+        return SAME_REQUEST_S if any(s.whole for s in self.sessions.values()) else ECHO_S
 
     def _give_floor(self, session: DeviceSession) -> None:
         before = self.link.connected_device_id
@@ -1677,7 +1798,8 @@ class RemoteServer:
                 self._give_floor(session)
                 await self._admit(session, text, woke=woke)
                 return
-            if not said and time.monotonic() - arrived >= ECHO_S:
+            if not said and not session.whole and time.monotonic() - arrived >= self._quiet_s():
+                # (A text room hears only its final answer: no aside for it.)
                 await self._say_to(session, ONE_MOMENT)
                 said = True
             await asyncio.sleep(0.2)
@@ -1703,6 +1825,86 @@ class RemoteServer:
             await connection.send(
                 P.speech(f"a{self._aside_seq}", 0, line, P.encode_pcm(pcm), rate, True)
             )
+
+    # -- a text turn from Home Assistant (M10 part B) -----------------------
+
+    def _text_session(self, device_id: str) -> DeviceSession:
+        """The room a /converse caller is: made on its first call and kept,
+        as an edge's session is while it is connected. ALWAYS, because Home
+        Assistant only sends what followed the wake word."""
+        session = self.sessions.get(device_id)
+        if session is not None and session.whole:
+            return session
+        if session is not None or device_id in self.tokens or self.paired.get(device_id):
+            # A real edge's name: its memory and its turns are not a caller's to take.
+            raise ValueError(f"{device_id} is an edge's device id")
+        session = DeviceSession(
+            connection=TextConnection(device_id),
+            mode=Mode.ALWAYS,
+            previous_mode=None,
+            window=HoldWindow(0),
+            whole=True,
+            turn_lock=asyncio.Lock(),
+        )
+        self.sessions[device_id] = session
+        log.info("%s: a text room (Home Assistant), from now on", device_id)
+        return session
+
+    async def converse(self, text: str, *, device_id: str = CONVERSE_DEVICE,
+                       conversation_id: str | None = None,
+                       timeout_s: float | None = None) -> dict:
+        """One turn of the real orchestrator, from text, as ``device_id``;
+        what JARVIS said in it comes back as ``speech``.
+
+        It takes the floor as any room does: during another room's
+        conversation it waits ("One moment, sir." first), and the same request
+        heard by another device in the room is answered there and comes back
+        empty here. ``continue_conversation`` when the turn ended in a
+        question: Home Assistant then reopens the mic without the wake word,
+        and the answer is the next call. A turn still running at
+        ``timeout_s`` answers ``HOLDING``; what it says later is not
+        delivered here (M10 part D). No thread: it waits on the event loop.
+        """
+        session = self._text_session(device_id)
+        limit = CONVERSE_TIMEOUT_S if timeout_s is None else timeout_s
+        loop = asyncio.get_running_loop()
+        async with session.turn_lock:
+            connection: TextConnection = session.connection
+            connection.lines = []
+            took_before = self.link._took
+            started = loop.time()
+            try:
+                self.link.bind_loop(loop)
+                outcome = await self._admit(session, text)
+                if outcome == "dropped":
+                    log.info("%s: %r is being answered by another device", device_id, text)
+                else:
+                    while loop.time() - started < limit:
+                        if self.link.turn_over(device_id, took_before):
+                            break
+                        if outcome == "waiting" and (session.waiting is None or session.waiting.done()) \
+                                and self.link._took == took_before and not self._holds_floor(session):
+                            break  # gave up waiting, or was an echo after all
+                        await asyncio.sleep(0.05)
+                    else:
+                        if self.link._took == took_before and session.waiting is not None \
+                                and not session.waiting.done():
+                            # Still waiting for the floor. Home Assistant stops
+                            # listening now, so nobody would hear it run later.
+                            session.waiting.cancel()
+                            connection.lines.append(BUSY)
+                        elif not connection.lines:
+                            connection.lines.append(HOLDING)
+                lines = list(connection.lines)
+            finally:
+                connection.lines = None
+        speech = " ".join(lines)
+        log.info("%s: %r -> %r (%.1f s)", device_id, text, speech[:120], loop.time() - started)
+        return {
+            "speech": speech,
+            "continue_conversation": bool(lines) and lines[-1].rstrip().endswith("?"),
+            "conversation_id": conversation_id,
+        }
 
     # -- where the owner is, and announcing there (M11 part D) ------------
 
