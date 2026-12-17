@@ -19,6 +19,67 @@ optionally, a local Ollama model.
 `PRD/jarvis-2026-rebuild.md` is the specification; `PRD/` also holds the plan and
 outcome of each milestone and `PRD/known-issues.md`.
 
+## How it runs at home
+
+One brain answers at a time. The edges in the rooms reach HAProxy (`jarvis-lb`)
+in the k3s cluster, which sends them to the **dev brain** on `kevin-ai` whenever
+it runs and to the **pod brain** otherwise. Both brains share one `data/`
+directory, the cluster's GPU Ollama, and one warm Whisper and one Piper, which
+run as their own pods. What the skill factory cannot build goes from the pod
+to Claude Code ("Friday") through the bridge, which merges to `develop`; the
+builder turns `develop` into the pod image and the watch firmware, on the CPU
+node. The manifests are in the `k8s` repo, `Jarvis/` and `BuildKit/`.
+
+```mermaid
+flowchart LR
+    subgraph rooms["In the rooms"]
+        watch["ESP32-S3 watch<br/>edge 'watch'"]
+        laptop["Living-room laptop<br/>edge 'livingroom', wake word on the laptop"]
+        nest["Nest Mini<br/>announcements via Music Assistant on the rp4"]
+    end
+
+    subgraph kevinai["kevin-ai: k3s node, Ryzen 7700X + GPU"]
+        cf["Cloudflare Tunnel<br/>cloudflared pods"]
+        tg["Twingate Connector<br/>Docker"]
+        lb["jarvis-lb (HAProxy)<br/>:8765 brains, :8766 hooks"]
+        dev["Dev brain<br/>python -m jarvis serve, by hand"]
+        pod["Pod brain<br/>jarvis-brain, Claude Code on"]
+        data[("data/<br/>shared by both brains")]
+        whisper["jarvis-whisper pod<br/>small.en on the GPU"]
+        voder["jarvis-voder pod<br/>Piper on the CPU"]
+        ollama["Ollama (GPU)<br/>qwen3:8b reasoner"]
+        bridge["Claude bridge 'Friday'<br/>systemd --user, :8767"]
+        builder["jarvis-builder"]
+    end
+
+    subgraph cpu["cpu-worker-3: k3s node, role=cpu-heavy"]
+        buildkit["buildkitd<br/>image and firmware builds"]
+    end
+
+    subgraph other["Elsewhere"]
+        ha["Home Assistant"]
+        am["Alertmanager"]
+        news["cybernews"]
+        claude["Anthropic API<br/>skill factory only"]
+        gh["GitHub<br/>Nirvana77/JARVIS"]
+    end
+
+    watch -- wss --> cf --> lb
+    laptop -- ws --> tg --> lb
+    lb -- primary --> dev
+    lb -. backup .-> pod
+    dev & pod --- data
+    dev & pod --> whisper & voder & ollama
+    dev & pod --> ha & news & claude
+    am -- alerts --> lb
+    nest -. fetches announcement WAV .-> lb
+    pod -- "what the factory cannot build" --> bridge
+    bridge -- merges, pushes --> gh
+    gh -- develop --> builder
+    builder --> buildkit
+    builder -- rolls the image --> pod
+```
+
 ## Install
 
 ```bash
@@ -227,6 +288,14 @@ declares its own tools (timers, find-my-watch, notifications), takes firmware
 updates over the link and uploads its power log. The sections below cover each.
 
 ### The brain's two services
+
+At home they are pods instead (`jarvis-whisper` on the GPU, `jarvis-voder` on
+the CPU, both on `kevin-ai`; the `k8s` repo's `Jarvis/prod/60-speech.yaml`),
+one warm copy shared by both brains: `[whisper] url` / `[voder] url` name
+them and `autostart = false`, so the brain adopts them and starts nothing. The
+voder stays on `kevin-ai` rather than the CPU node because every sentence
+waits on it: Piper took about three times as long per sentence on
+`cpu-worker-3`'s Xeon.
 
 **`python -m jarvis serve` starts them for you.** They are separate processes,
 not threads — a wedged model has to be killable on its own — but you do not

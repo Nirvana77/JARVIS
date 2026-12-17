@@ -60,12 +60,12 @@ alarm still goes everywhere. Design in M11 § D. Open choice (M9 "Things to
 ask", 11): in the living room, the Nest (better sound, pauses the music) or
 the laptop for announcements.
 
-### 3. M11 part A: speech on the k3s workhorse
+### 3. M11 part A: speech on the k3s workhorse — live 2026-12-17
 
-`jarvis-whisper` and `jarvis-voder` as pods in ns `jarvis`, shared by both
-brains (`autostart = false`). On kevin-ai's node until the CPU server joins;
-never on k3s-master or the small workers. M11 § A. Ask first: start now, or
-wait for the CPU server? (M9 "Things to ask", 14)
+Done: shared `jarvis-whisper` (GPU) and `jarvis-voder` pods on kevin-ai,
+buildkitd on `cpu-worker-3`. See M11 "Status". Left: once builds on
+cpu-worker-3 have run for a while, delete the old `buildkit-cache` PVC on
+kevin-ai (`kubectl -n buildkit delete pvc buildkit-cache`).
 
 ### 4. JARVIS's eyes: the camera milestone
 

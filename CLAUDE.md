@@ -242,6 +242,17 @@ brain (unless adopted). `[whisper] autostart` / `[voder] autostart` turn that
 off; `[whisper] python` / `[voder] python` point at a separate venv, which is
 what you want on a GPU box so only that venv carries the CUDA wheels.
 
+**On the owner's machines they are pods instead** (M11 part A, k8s repo
+`Jarvis/prod/60-speech.yaml`): `jarvis-whisper` on kevin-ai's GPU and
+`jarvis-voder` on its CPU, shared by both brains, which have
+`autostart = false` and adopt them. The dev brain reaches them by ClusterIP
+(service DNS does not resolve on the host). After a change under `services/`,
+`kubectl -n jarvis rollout restart deploy/jarvis-whisper deploy/jarvis-voder`:
+the builder rolls only the brain. Heavy *background* work goes to the CPU
+node `cpu-worker-3` (`nodeSelector: role: cpu-heavy`; buildkitd is there),
+but not the voder: per core it is ~3x slower than kevin-ai, and every
+sentence waits on Piper.
+
 To run them by hand instead, each in its own venv (they deliberately do **not**
 import `jarvis`):
 

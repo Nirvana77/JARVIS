@@ -135,6 +135,28 @@ speaker, a socket, one device token each. Three things keep it from being
 
 ## Status
 
+**Part A live (2026-12-17).** `jarvis-whisper` and `jarvis-voder` are
+Deployments in ns `jarvis` (k8s repo `Jarvis/prod/60-speech.yaml`, ingress
+only from the brains: `70-speech-networkpolicy.yaml`), both on `kevin-ai`.
+The pod brain uses their service names, the dev brain their ClusterIPs (the
+DNS names do not resolve on the host); both have `autostart = false` and log
+"adopting it" at startup. Changed from the plan, with the owner:
+
+- **Whisper stays on the GPU** (`small.en`, CUDA, ~80 ms a sentence), not
+  `base.en` on the CPU node: on the GPU it costs almost no CPU, so there was
+  nothing to move. The brain pod gave its time-sliced GPU slot to this pod and
+  no longer runs on the `nvidia` runtime.
+- **Voder stays on kevin-ai, not `cpu-worker-3`.** Measured on the same three
+  sentences, Piper took 197/370/669 ms on cpu-worker-3 (6 vCPU Xeon Silver
+  4208, a VM sharing its ESXi host) against 62/117/249 ms on kevin-ai (Ryzen
+  7700X), and every sentence JARVIS says waits on it.
+- **What did move to `cpu-worker-3`: buildkitd** (k8s repo `BuildKit/`), the
+  image and watch-firmware builds, which are background work. Its cache
+  started cold there (`buildkit-cache-cpu`); the old one on kevin-ai is kept
+  until builds there have proven themselves.
+- One replica each: two rooms talking at once queue on one model. Not seen to
+  matter yet.
+
 **Laptop prepared (2026-12-13, by the Fedora session):** the repo on
 `develop`, the edge venv (numpy, sounddevice, websockets) and `libportaudio2`
 via apt. The `livingroom` token is in its `.env`, copied over SSH and never
