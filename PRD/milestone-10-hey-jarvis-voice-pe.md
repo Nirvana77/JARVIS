@@ -69,7 +69,14 @@ Decided while building it:
   off the lights" from the laptop, "turn off the light" from Home
   Assistant: `same_request`, plurals aside four words in five) and within
   `SAME_REQUEST_S` (6 s), because the Voice PE's copy comes later than the
-  laptop's. Tests: `tests/test_converse.py`, the last section. Still to check
+  laptop's. **Changed 2026-12-18, after trying it live:** the two transcripts
+  of one "Hey Jarvis" can differ entirely ("Cancel Edith." / "Can I sell
+  Edith? Progress."), and a copy that did not match waited out the laptop's
+  conversation and was answered 21 s later (once, after 25 s, with "One
+  moment"). Now any request through or beside the Voice PE within
+  `ONE_WAKE_S` (8 s) of another device hearing one is that request, and is
+  dropped, whatever its words (`RemoteServer._one_wake`). Between two edges
+  the words still decide. Tests: `tests/test_converse.py`, the last section. Still to check
   live, with both devices side by side.
 - **No "thinking aloud" in a text room.** Home Assistant speaks only the
   final answer, where "Bear with me, sir." is just a prefix

@@ -477,7 +477,11 @@ Rules worth knowing before changing things:
   `PRD/milestone-12-claude-code-learns.md`). A `CANNOT` goes to the Claude
   bridge (`services/claude-bridge/serve.py`, a systemd --user unit on the
   machine with Claude Code and herdr), which starts a session in a worktree
-  of its own. The session asks the owner through JARVIS (`owner.py ask`,
+  of its own, **but only after the owner says yes** to "Shall I hand it to
+  Edith?" (a background question; no answer is no), and "cancel Edith" stops
+  it (`_cancel_asked`, the bridge's `POST /jobs/<id>/cancel`). Both since
+  2026-12-18, when a build JARVIS started itself from a mishearing went
+  straight to Edith. The session asks the owner through JARVIS (`owner.py ask`,
   a background question in the room the request came from), and **merges
   into develop and pushes itself** once its tests pass: the owner's
   decision, and the one exception to "merging is the owner's call". On in
@@ -485,7 +489,8 @@ Rules worth knowing before changing things:
   `[claude_code] name` is what JARVIS calls it ("Edith"; "Friday" until
   2026-12-18, renamed because it is a weekday to the reasoner and Whisper
   misheard it), and "how is Edith getting on?" / "what is the status of
-  Edith?" is caught by that name before the classifier (`_progress_asked`) and answered from the bridge's `GET /progress`.
+  Edith?" is caught by that name before the classifier (`_progress_asked`) and answered from the bridge's `GET /progress`;
+  asking it again is never taken as "the last answer was wrong".
 - **The sandbox gets no secrets.** `factory.sandbox.sandbox_env` is a short
   allowlist plus `JARVIS_SANDBOX=1`, under which `jarvis.config` does not read
   `.env`. Never pass the brain's environment to sandboxed code: on this machine

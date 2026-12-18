@@ -306,6 +306,31 @@ def _progress_asked(text: str, name: str) -> bool:
                for form in _PROGRESS_FORMS)
 
 
+#: "Cancel the request, Edith." (2026-12-18, said and not understood): stop
+#: the session. Caught by name like the progress question; the name is what
+#: keeps "cancel the timer" and "stop the music" out of it.
+_CANCEL_VERB = r"(?:cancel|stop|abort|halt|call\s+off)"
+_CANCEL_FORMS = (
+    _CANCEL_VERB + r"\s+{who}",
+    _CANCEL_VERB + r"\s+(?:the|that|this|my|your)\s+(?:request|job|task|work|build)(?:\s+(?:to|for|from|of|with))?,?\s+{who}",
+    _CANCEL_VERB + r"\s+{who}(?:'s)?\s+(?:request|job|task|work|build)",
+    _CANCEL_VERB + r"\s+what\s+{who}\s+is\s+doing",
+    r"tell\s+{who}\s+to\s+(?:stop|cancel|give\s+up|abort)",
+    r"{who},?\s+" + _CANCEL_VERB + r"(?:\s+(?:that|it|now))?",
+)
+
+
+def _cancel_asked(text: str, name: str) -> bool:
+    """Whether the owner calls off what the Claude Code session is doing."""
+    names = {n for n in (name.strip(), "Claude Code", "Claude") if n}
+    who = "(?:" + "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in sorted(names, key=len, reverse=True)) + ")"
+    body = text.strip().rstrip(".!?").strip()
+    body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
+    body = re.sub(r"^(?:please\s+)|(?:,?\s+please)$", "", body, flags=re.IGNORECASE)
+    return any(re.fullmatch(form.format(who=who) + r"(?:\s+(?:now|then|please))?", body, re.IGNORECASE)
+               for form in _CANCEL_FORMS)
+
+
 def _minutes_said(m: int) -> str:
     if m < 1:
         return "a moment"
@@ -886,6 +911,11 @@ class Orchestrator:
         prev = self._previous
         if prev is None or self.standby:
             return None
+        name = self._helper_name()
+        if _progress_asked(text, name) or _cancel_asked(text, name):
+            # answered from the bridge, each time: asking again is asking again
+            # (2026-12-18: the third "what is Edith doing?" went to the reasoner)
+            return None
         if prev.get("device") != device:
             return None
         if self._clock() - prev.get("at", 0.0) > self.learning.settings.correction_window_s:
@@ -973,6 +1003,9 @@ class Orchestrator:
         return "reply" if action == "none" else action
 
     async def handle(self, label: str, text: str, confidence: float = 1.0) -> None:
+        if not self.standby and _cancel_asked(text, self._helper_name()):
+            await self._cancel_helper()
+            return
         if not self.standby and _progress_asked(text, self._helper_name()):
             await self._claude_progress(text)
             return
@@ -2392,7 +2425,7 @@ class Orchestrator:
                 log.info("%s job not accepted: %s", name, outcome.reason)
                 self._autonomous_done(request, False)
                 if outcome.cannot is not None and self.handover is not None:
-                    await self._hand_over(request, outcome.cannot, origin)
+                    self._offer_handover(request, outcome.cannot, origin)
         except asyncio.CancelledError:
             self._unstage(outcome.name if outcome and outcome.name else name)
             raise
@@ -2695,6 +2728,8 @@ class Orchestrator:
         ago = _minutes_said(int(job.get("minutes_ago", 0)))
         if state == "done":
             await self._speak(f"{name} finished learning to {what} {ago} ago, sir. {last}".strip())
+        elif state == "cancelled":
+            await self._speak(f"You stopped {name} learning to {what} {ago} ago, sir.")
         else:
             await self._speak(f"{name} gave up on learning to {what}, sir. {last}".strip())
 
@@ -2705,8 +2740,70 @@ class Orchestrator:
         line = self._named_line(key, default)
         return line.replace("{text}", text) if "{text}" in line else f"{line} {text}".strip()
 
+    def _offer_handover(self, request: LearningRequest, reason: str, origin: str | None) -> None:
+        """The factory said CANNOT: ask the owner before anything goes to
+        Claude Code (2026-12-18: a build JARVIS started by itself, from a
+        mishearing, went straight to Edith). In a task of its own, so the
+        learning queue does not wait for the answer; "cancel Edith" or a
+        shutdown withdraws it."""
+        key = f"offer:{request.name}"
+        if key not in self._handovers:
+            self._handovers[key] = asyncio.ensure_future(self._offered(key, request, reason, origin))
+
+    async def _offered(self, key: str, request: LearningRequest, reason: str, origin: str | None) -> None:
+        _ORIGIN.set(origin)
+        try:
+            spec = request.spec
+            what = _yours((spec.description if spec is not None else request.name).strip().rstrip("."))
+            offer = self._named_line(
+                "handover_offer", "I can't build '{what}' myself, sir. Shall I hand it to {name}?"
+            ).replace("{what}", what)
+            if not await self._decide(offer):
+                log.info("%s not handed to Claude Code: the owner did not say yes", request.name)
+                self._queue_notice(self._named_line("handover_declined", "Very well, sir. I'll leave it."))
+                return
+            await self._hand_over(request, reason, origin)
+        finally:
+            if self._handovers.get(key) is asyncio.current_task():
+                del self._handovers[key]
+
+    async def _cancel_helper(self) -> None:
+        """"Cancel Edith": withdraw an offer not yet answered, and stop the
+        session the bridge is running."""
+        stopped = False
+        offers = [t for k, t in self._handovers.items() if k.startswith("offer:")]
+        for task in offers:
+            task.cancel()
+        if offers:
+            await asyncio.gather(*offers, return_exceptions=True)
+            stopped = True
+        unreachable = False
+        if self.handover is not None:
+            try:
+                open_jobs = await asyncio.to_thread(self.handover.open_jobs)
+                for job in open_jobs:
+                    if await asyncio.to_thread(self.handover.cancel, job["id"]):
+                        stopped = True
+                    log.info("Claude Code job %s cancelled by the owner", job["id"])
+                    follow = self._handovers.get(job["id"])
+                    if follow is not None:
+                        follow.cancel()
+                        await asyncio.gather(follow, return_exceptions=True)
+                    self.handover_state.drop(job["id"])
+            except _handover.HandoverUnavailable as exc:
+                log.warning("cancelling Claude Code: %s", exc)
+                unreachable = True
+        if stopped:
+            await self._speak(self._named_line("claude_cancelled", "Very well, sir. I've stopped {name}."))
+        elif unreachable:
+            await self._speak(self._named_line("claude_unreachable", "I can't reach {name} just now, sir."))
+        elif self.handover is None:
+            await self._speak(self._named_line("claude_unplugged", "{name} is not connected to me, sir."))
+        else:
+            await self._speak(self._named_line("claude_idle", "{name} has nothing of mine to work on, sir."))
+
     async def _hand_over(self, request: LearningRequest, reason: str, origin: str | None) -> None:
-        """The factory said CANNOT: start a Claude Code session for it through
+        """The owner said yes: start a Claude Code session for it through
         the bridge, and follow it in a task of its own (it may take hours, and
         must not hold up the learning queue). If the bridge will not, the
         factory's no stands."""

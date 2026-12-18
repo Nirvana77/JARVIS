@@ -28,6 +28,7 @@ class FakeBridge:
         self.down = down
         self.started = []
         self.answers = []
+        self.cancelled = []
         self._events = {}
         self._open = list(open_jobs)
         self._cond = threading.Condition()
@@ -63,6 +64,14 @@ class FakeBridge:
     def answer(self, job_id, qid, text):
         self.answers.append((job_id, qid, text))
 
+    def cancel(self, job_id):
+        if self.down:
+            raise HandoverUnavailable("connection refused")
+        self.cancelled.append(job_id)
+        was = any(j["id"] == job_id for j in self._open)
+        self._open = [j for j in self._open if j["id"] != job_id]
+        return was
+
 
 def declining(rig, bridge, **learning):
     rig.o.claude_client = FakeClaude(raises=CannotBuild(REASON))
@@ -72,9 +81,16 @@ def declining(rig, bridge, **learning):
     return o
 
 
-async def ask_for_calendar(o):
+async def ask_for_calendar(o, consent="yes"):
+    """Ask to learn something the factory cannot build. Since 2026-12-18
+    nothing goes to Claude Code without a spoken yes: ``consent`` is what the
+    owner answers "Shall I hand it to …?" (None: leave it unanswered)."""
     await o.handle("unknown", "learn how to check my calendar", 0.1)
     await until(lambda: not o._jobs)
+    if consent is not None and o.handover is not None:
+        await until(lambda: o.pending_questions())
+        o.stt.feed(consent)
+        await o._safe_point()
 
 
 def notices(o):
@@ -126,8 +142,8 @@ def test_a_build_that_fails_otherwise_is_not_handed_over(rig):
     o = setup(rig, None)
     o.handover = bridge
     o.handover_state = HandoverState(rig.tmp / "handover.json")
-    asyncio.run(ask_for_calendar(o))
-    assert bridge.started == []
+    asyncio.run(ask_for_calendar(o, consent=None))  # nothing to offer, so nothing asked
+    assert bridge.started == [] and not o.pending_questions()
 
 
 # -- talking through JARVIS ---------------------------------------------------------------------
@@ -245,7 +261,7 @@ def test_no_thread_is_left_behind(rig):
     assert set(threading.enumerate()) - before == set()
 
 
-# -- what JARVIS calls it (the owner's idea, 2026-12-16; "Edith" until 2026-12-18, then "Edith") -----------------------------
+# -- what JARVIS calls it (the owner's idea, 2026-12-16; "Friday" until 2026-12-18, then "Edith") -----------------------------
 
 def _real_lines(o):
     """The rig's persona says "<key>"; these tests need the jarvis persona's words."""
@@ -421,3 +437,160 @@ def test_handle_routes_a_progress_question(rig):
     o.handover = bridge
     asyncio.run(o.handle("unknown", "how is Edith getting on", 0.1))
     assert rig.voice.spoken[-1].startswith("Edith is still learning")
+
+
+# -- the owner decides, the owner can stop it (2026-12-18) -------------------------------------
+# "When it misheard, it just sent it to Edith without even asking me", and
+# "Cancel the request, Edith." did nothing: nothing goes to Claude Code
+# without a spoken yes, and "cancel Edith" stops the session.
+
+def test_nothing_is_handed_over_without_a_yes(rig):
+    bridge = FakeBridge()
+    o = declining(rig, bridge)
+
+    async def go():
+        await ask_for_calendar(o, consent="no")
+        await until(lambda: "<handover_declined>" in rig.voice.spoken + notices(o))
+        await o.stop_handovers()
+    asyncio.run(go())
+    assert bridge.started == []
+    assert "<handover_offer>" in rig.voice.spoken
+
+
+def test_no_answer_is_no(rig):
+    bridge = FakeBridge()
+    o = declining(rig, bridge)
+
+    async def go():
+        await ask_for_calendar(o, consent=None)
+        await until(lambda: o.pending_questions())
+        for _ in range(3):
+            o.stt.feed("")
+            await o._safe_point()
+        await until(lambda: not o._handovers)
+    asyncio.run(go())
+    assert bridge.started == []
+
+
+def test_the_offer_says_what_and_who(rig):
+    bridge = FakeBridge()
+    o = _named(declining(rig, bridge), "Edith")
+
+    async def go():
+        await ask_for_calendar(o, consent=None)
+        await until(lambda: o.pending_questions())
+        offer = o.pending_questions()[0]
+        await o.stop_handovers()
+        return offer
+    offer = asyncio.run(go())
+    assert "Edith" in offer and "check your calendar" in offer and offer.endswith("?"), offer
+
+
+def test_waiting_for_the_yes_does_not_hold_up_the_next_build(rig):
+    """The offer waits for a quiet moment and an answer; the learning queue
+    must not wait with it."""
+    bridge = FakeBridge()
+    o = declining(rig, bridge)
+
+    async def go():
+        await ask_for_calendar(o, consent=None)
+        await until(lambda: o.pending_questions())
+        assert not o._jobs  # the job that declined is over
+        await o.stop_handovers()
+        assert not o._handovers and not o.pending_questions()
+    asyncio.run(go())
+
+
+def test_asking_after_it_again_is_not_a_retry(rig):
+    """2026-12-18: the third "What is Edith doing?" counted as the question
+    asked again (the last answer must have been wrong), skipped the name,
+    and the reasoner's guess "learn what is Edith doing" was built and handed
+    to Edith."""
+    bridge = ProgressBridge(None, name="Edith")
+    o = setup(rig, None)
+    o.handover = bridge
+    o.handover_state = HandoverState(rig.tmp / "handover.json")
+    _real_lines(o)
+
+    async def go():
+        for _ in range(3):
+            await o._turn("search", "What is Edith doing?", 0.42)
+    asyncio.run(go())
+    idle = [s for s in rig.voice.spoken if s == "Edith has nothing of mine to work on, sir."]
+    assert len(idle) == 3, rig.voice.spoken
+    assert not o._jobs and bridge.started == []
+
+
+CANCELS = ("Cancel the request, Edith.", "cancel Edith", "Hey Jarvis, cancel the request to Edith",
+           "stop Edith", "tell Edith to stop", "Edith, stop", "cancel Edith's job", "call off Edith",
+           "cancel what Edith is doing", "Edith, cancel that", "stop Edith's work")
+
+
+def test_cancel_is_understood_by_name():
+    from jarvis.core.orchestrator import _cancel_asked
+
+    for text in CANCELS:
+        assert _cancel_asked(text, "Edith"), text
+    for text in ("cancel the timer", "stop", "cancel", "stop the music", "what is Edith doing",
+                 "cancel my meeting on friday", "Edith stopped by"):
+        assert not _cancel_asked(text, "Edith"), text
+
+
+def _cancelling(rig, bridge):
+    o = setup(rig, None)
+    o.handover = bridge
+    o.handover_state = HandoverState(rig.tmp / "handover.json")
+    _real_lines(o)
+    bridge.name = "Edith"
+    return o
+
+
+def test_cancel_stops_the_running_job(rig):
+    bridge = FakeBridge(open_jobs=[{"id": "j1", "device": None}])
+    o = _cancelling(rig, bridge)
+
+    async def go():
+        await o.resume_handovers()
+        assert "j1" in o._handovers
+        await o._turn("unknown", "Cancel the request, Edith.", 0.34)
+        assert "j1" not in o._handovers
+    asyncio.run(go())
+    assert bridge.cancelled == ["j1"]
+    assert rig.voice.spoken[-1] == "Very well, sir. I've stopped Edith."
+    assert o.handover_state.jobs() == {}
+
+
+def test_cancel_with_nothing_running(rig):
+    o = _cancelling(rig, FakeBridge())
+    asyncio.run(o._turn("unknown", "cancel Edith", 0.3))
+    assert rig.voice.spoken[-1] == "Edith has nothing of mine to work on, sir."
+
+
+def test_cancel_with_the_bridge_down(rig):
+    bridge = FakeBridge(down=True)
+    bridge.open_jobs = lambda: (_ for _ in ()).throw(HandoverUnavailable("down"))
+    o = _cancelling(rig, bridge)
+    asyncio.run(o._turn("unknown", "cancel Edith", 0.3))
+    assert rig.voice.spoken[-1] == "I can't reach Edith just now, sir."
+
+
+def test_cancel_withdraws_an_offer_not_yet_answered(rig):
+    bridge = FakeBridge()
+    o = _named(declining(rig, bridge), "Edith")
+
+    async def go():
+        await ask_for_calendar(o, consent=None)
+        await until(lambda: o.pending_questions())
+        await o._turn("unknown", "cancel Edith", 0.3)
+        await until(lambda: not o._handovers)
+        assert not o.pending_questions()
+    asyncio.run(go())
+    assert bridge.started == []
+    assert rig.voice.spoken[-1] == "Very well, sir. I've stopped Edith."
+
+
+def test_progress_of_a_cancelled_job(rig):
+    job = {"id": "j1", "what": "check my calendar", "state": "cancelled", "minutes": 3, "minutes_ago": 2,
+           "last": "The owner cancelled it.", "waiting": False, "blocked": "", "work": {}}
+    said = _progress(rig, ProgressBridge(job), name="Edith")
+    assert said == "You stopped Edith learning to check your calendar 2 minutes ago, sir."

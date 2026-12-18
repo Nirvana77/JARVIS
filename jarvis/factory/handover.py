@@ -68,6 +68,10 @@ class BridgeClient:
     def answer(self, job_id: str, qid: str, text: str) -> None:
         self._call("POST", f"/jobs/{job_id}/answer", body={"qid": qid, "text": text})
 
+    def cancel(self, job_id: str) -> bool:
+        """Stop the session ("cancel Edith"); False if it had already ended."""
+        return bool(self._call("POST", f"/jobs/{job_id}/cancel", body={}).get("cancelled"))
+
 
 def build_bridge(config) -> BridgeClient | None:
     """The client, when ``[claude_code]`` is on and has a URL and a token."""
