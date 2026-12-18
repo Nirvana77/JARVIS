@@ -446,3 +446,54 @@ def test_http_progress(http, bridge):
     _call(f"{http}/jobs", "POST", REQUEST, auth)
     status, body = _call(f"{http}/progress", headers=auth)
     assert status == 200 and body["job"]["what"] == "check my calendar"
+
+
+# -- the owner calls it off (2026-12-18: "Cancel the request, Edith." did nothing) --------------
+
+def test_cancel_stops_the_session_and_closes_the_job(bridge):
+    job = bridge.start(dict(REQUEST))
+    assert bridge.cancel(job["id"]) is True
+    got = bridge.job(job["id"])
+    assert got["state"] == "cancelled" and got["finished"]
+    assert bridge.open_jobs() == []
+    assert bridge.events(job["id"])[-1]["kind"] == "failed"
+    assert bridge.launcher.closed == [job["id"]]
+    # a new job may start: the one-at-a-time slot is free again
+    bridge.start(dict(REQUEST))
+
+
+def test_cancel_of_a_finished_job_changes_nothing(bridge):
+    job = bridge.start(dict(REQUEST))
+    bridge.done(job["id"], bridge.job(job["id"])["key"], ok=True, text="done")
+    assert bridge.cancel(job["id"]) is False
+    assert bridge.job(job["id"])["state"] == "done"
+
+
+def test_cancel_ends_a_question_the_session_is_waiting_on(bridge):
+    job = bridge.start(dict(REQUEST))
+    key = bridge.job(job["id"])["key"]
+    got = []
+    t = threading.Thread(target=lambda: got.append(bridge.ask(job["id"], key, "Which one?", timeout=5)))
+    t.start()
+    for _ in range(300):
+        if any(e["kind"] == "question" for e in bridge.events(job["id"])):
+            break
+        time.sleep(0.01)
+    bridge.cancel(job["id"])
+    t.join(2)
+    assert got == [""] and not t.is_alive()
+
+
+def test_progress_after_a_cancel(bridge):
+    job = bridge.start(dict(REQUEST))
+    bridge.cancel(job["id"])
+    assert bridge.progress()["state"] == "cancelled"
+
+
+def test_http_cancel(http, bridge):
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    _, job = _call(f"{http}/jobs", "POST", REQUEST, auth)
+    assert _call(f"{http}/jobs/{job['id']}/cancel", "POST", {}, {})[0] == 401
+    assert _call(f"{http}/jobs/{job['id']}/cancel", "POST", {}, auth) == (200, {"cancelled": True})
+    assert _call(f"{http}/jobs/{job['id']}/cancel", "POST", {}, auth) == (200, {"cancelled": False})
+    assert _call(f"{http}/jobs/nope/cancel", "POST", {}, auth)[0] == 404

@@ -116,3 +116,34 @@ a question waits for the owner or a dialog for a keyboard, and what is on its
 branch (commits past develop and the last one's subject, or files changed
 and not committed). Said as: "Edith is still learning to turn off all your
 lights, sir, 12 minutes in. 2 commits so far, the last: …. Its last word: …"
+
+## The owner decides, and can stop it (2026-12-18)
+
+Seen live: "What is Edith doing?", asked a third time, was taken as the
+question asked again (the M7 rule: the last answer must have been wrong),
+skipped the name, and went to the reasoner, whose guess "learn what is Edith
+doing" JARVIS built by itself; the factory declined, and the decline went
+straight to Edith, who started on it. "Cancel the request, Edith." was not
+understood, and the bridge had no way to stop a job anyway. The owner: "it
+just sent it to Edith without even asking me", and asked for full control.
+
+- **Nothing goes to Edith without a spoken yes.** A `CANNOT` now asks "I
+  can't build 'check your calendar' myself, sir. Shall I hand it to Edith?",
+  a background question at the next quiet moment, in its own task so the
+  learning queue goes on. No answer, or anything but a clear yes, is no
+  ("Very well, sir. I'll leave it."). This holds for requests the owner made
+  and for builds JARVIS started itself.
+- **"Cancel Edith"** ("cancel the request, Edith", "stop Edith", "tell Edith
+  to stop", "Edith, stop", "call off Edith" …) withdraws an unanswered
+  offer and cancels the running job: the bridge's `POST /jobs/<id>/cancel`
+  kills the session, ends a question it is waiting on, and closes the job,
+  keeping its worktree if it left changes there. "How is Edith getting on?"
+  afterwards: "You stopped Edith learning to … ago, sir."
+- **Asking about Edith again is just asking again**: the progress and cancel
+  questions are never a retry.
+
+The job that started it (`learn-what-is-edith-doing-7ad8`) was stopped by
+hand before any of this existed; its uncommitted worktree is left at
+`../JARVIS-learn-what-is-edith-doing-7ad8` for the owner to look at or
+remove.
+

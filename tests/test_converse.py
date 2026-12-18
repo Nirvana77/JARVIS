@@ -27,6 +27,7 @@ import urllib.request
 from dataclasses import replace
 
 from jarvis.attention.hooks import Hooks
+import jarvis.remote.server as server_mod
 from jarvis.remote.server import BUSY, CONVERSE_DEVICE, HOLDING
 from tests.remote_harness import Brain, FakeRegistry, FakeTranscriber, make_config
 from tests.test_rooms import ROOM, ROOM_TOKEN, WATCH, WATCH_TOKEN, device, speech_of
@@ -259,7 +260,11 @@ def test_a_question_keeps_the_conversation_open_and_the_answer_comes_next(tmp_pa
     run(scenario())
 
 
-def test_converse_during_the_watch_s_conversation_waits_its_turn(tmp_path):
+def test_converse_during_the_watch_s_conversation_waits_its_turn(tmp_path, monkeypatch):
+    """A request of its own, made after ONE_WAKE_S: within it, it would be
+    the watch's request heard twice (the watch is on the owner's wrist)."""
+    monkeypatch.setattr(server_mod, "ONE_WAKE_S", 0.2)
+
     async def scenario():
         brain = await Brain(
             config(tmp_path, follow_up_s=1.5),
@@ -270,6 +275,7 @@ def test_converse_during_the_watch_s_conversation_waits_its_turn(tmp_path):
                 await watch.say()
                 await speech_of(watch)
                 standby_line = asyncio.ensure_future(speech_of(watch, timeout=15))
+                await asyncio.sleep(0.3)
                 # The watch's follow-up window is still open: the Voice PE
                 # waits for the floor, and then gets its answer (and only
                 # that: Home Assistant speaks the final answer, no aside).
@@ -284,9 +290,11 @@ def test_converse_during_the_watch_s_conversation_waits_its_turn(tmp_path):
     run(scenario())
 
 
-def test_a_converse_that_never_gets_the_floor_says_so_and_is_dropped(tmp_path):
+def test_a_converse_that_never_gets_the_floor_says_so_and_is_dropped(tmp_path, monkeypatch):
     """Nobody hears an answer after Home Assistant stopped waiting, so the
     request must not run then either (lights going off a minute later)."""
+    monkeypatch.setattr(server_mod, "ONE_WAKE_S", 0.2)
+
     async def scenario():
         brain = await Brain(
             config(tmp_path, follow_up_s=4.0),
@@ -297,6 +305,7 @@ def test_a_converse_that_never_gets_the_floor_says_so_and_is_dropped(tmp_path):
                 await watch.say()
                 await speech_of(watch)
                 standby_line = asyncio.ensure_future(speech_of(watch, timeout=15))
+                await asyncio.sleep(0.3)
                 out = await brain.server.converse("open github", device_id=CONVERSE_DEVICE,
                                                   conversation_id=None, timeout_s=1.0)
                 assert out["speech"] == BUSY and out["continue_conversation"] is False
@@ -493,3 +502,100 @@ async def until_idle(brain, timeout=8.0):
         if brain.link.floor_free:
             return
     raise AssertionError("the conversation never ended")
+
+
+# -- one "Hey Jarvis", two devices, two transcripts (2026-12-18) ----------------------------------
+# Live, the laptop and the Voice PE side by side: when the two transcripts
+# differed ("Cancel Edith." / "Can I sell Edith? Progress."), the Voice PE's
+# copy waited out the laptop's whole conversation and was answered 21 s
+# later; once it waited 25 s and said "One moment". Both woke on the same
+# words, so the words cannot be what decides: a copy that comes within
+# ONE_WAKE_S of another device hearing a request is that request.
+
+def test_a_voice_pe_copy_in_other_words_is_dropped_not_kept_waiting(tmp_path):
+    async def scenario():
+        brain = await Brain(
+            config(tmp_path, follow_up_s=1.5),
+            transcriber=FakeTranscriber("Hey Jarvis, search black holes"),
+        ).start()
+        try:
+            async with device(brain, ROOM, ROOM_TOKEN) as room:
+                await room.say(woke=True)
+                await room.expect("heard")
+                await asyncio.sleep(1.0)
+                out = await brain.server.converse("Can I sell black? Progress.", device_id=CONVERSE_DEVICE,
+                                                  conversation_id=None, timeout_s=5)
+                assert out["speech"] == "", "silent, at once"
+                await speech_of(room)
+                await speech_of(room, timeout=10)  # "Standing by"
+                await until_idle(brain)
+                await asyncio.sleep(0.5)
+                assert [c[0] for c in brain.registry.calls] == ["search"], "and never run later"
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_the_bare_name_on_the_laptop_and_its_own_reply_on_the_voice_pe(tmp_path):
+    """"Hey Jarvis." alone on the laptop ("I am already awake, sir."), and the
+    Voice PE's recording ran on into that reply."""
+    async def scenario():
+        brain = await Brain(config(tmp_path, follow_up_s=1.5), transcriber=FakeTranscriber("Hey Jarvis.")).start()
+        try:
+            async with device(brain, ROOM, ROOM_TOKEN) as room:
+                await room.say(woke=True)
+                await room.expect("heard")
+                await asyncio.sleep(1.5)
+                out = await brain.server.converse("What is E? I am already awake sir.",
+                                                  device_id=CONVERSE_DEVICE, conversation_id=None, timeout_s=5)
+                assert out["speech"] == ""
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_the_laptop_s_late_copy_in_other_words_is_dropped(tmp_path):
+    async def scenario():
+        brain = await Brain(
+            config(tmp_path), transcriber=FakeTranscriber("Hey Jarvis, look up black holes"),
+        ).start()
+        try:
+            async with device(brain, ROOM, ROOM_TOKEN) as room:
+                out = await brain.server.converse("search black holes", device_id=CONVERSE_DEVICE,
+                                                  conversation_id=None, timeout_s=5)
+                assert out["speech"] == "done:search"
+                await room.say(woke=True)
+                await room.expect("heard")
+                quiet = await room.quiet(2.0)
+                assert [m for m in quiet if m["type"] in ("speech", "text")] == []
+                assert [c[0] for c in brain.registry.calls] == ["search"]
+        finally:
+            await brain.stop()
+
+    run(scenario())
+
+
+def test_after_the_window_the_voice_pe_is_a_room_of_its_own(tmp_path, monkeypatch):
+    """Past ONE_WAKE_S it is a new request, and waits its turn as before."""
+    monkeypatch.setattr(server_mod, "ONE_WAKE_S", 0.3)
+
+    async def scenario():
+        brain = await Brain(config(tmp_path, follow_up_s=1.0),
+                            transcriber=FakeTranscriber("Hey Jarvis, search black holes")).start()
+        try:
+            async with device(brain, ROOM, ROOM_TOKEN) as room:
+                await room.say(woke=True)
+                await speech_of(room)
+                standby_line = asyncio.ensure_future(speech_of(room, timeout=15))
+                await asyncio.sleep(0.5)
+                out = await brain.server.converse("open github", device_id=CONVERSE_DEVICE,
+                                                  conversation_id=None, timeout_s=10)
+                assert out["speech"] == "done:open_app"
+                await standby_line
+        finally:
+            await brain.stop()
+
+    run(scenario())
+

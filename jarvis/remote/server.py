@@ -293,6 +293,14 @@ ECHO_S = 2.0
 #: copy comes later than the laptop's (its own end-of-speech wait, then Home
 #: Assistant's Whisper), so words that match are one turn for this long.
 SAME_REQUEST_S = 6.0
+#: M10, measured live 2026-12-18: one "Hey Jarvis" wakes the laptop and the
+#: Voice PE, and their two transcripts can differ entirely ("Cancel Edith." /
+#: "Can I sell Edith? Progress."). A request through or beside a Home
+#: Assistant room within this long of another device hearing one is that
+#: request, heard twice: dropped, whatever its words. Longer than
+#: SAME_REQUEST_S because Home Assistant's copy can run on into the laptop's
+#: reply before it is sent.
+ONE_WAKE_S = 8.0
 
 #: how long a room waits for the floor before its request is given up
 FLOOR_WAIT_S = 90.0
@@ -1717,6 +1725,11 @@ class RemoteServer:
             and taker != session.connection.device_id
             and now - taken_at < ECHO_S
         )
+        other = self._one_wake(session, now)
+        if other is not None:
+            log.info("%s: %r dropped, %s heard a request %.1f s before it (one \"Hey Jarvis\", two devices)",
+                     session.connection.device_id, text, other[0], now - other[1])
+            return False
         if self._echo(session, text, now) or just_taken:
             # One "Hey Jarvis" heard in two rooms: the same words, or (Whisper
             # being Whisper) nearly, from another room a moment after one
@@ -1748,6 +1761,21 @@ class RemoteServer:
         words, me = self._request_words(text), session.connection.device_id
         return any(d != me and abs(t - at) <= SAME_REQUEST_S and same_request(w, words)
                    for d, w, t in self._said)
+
+    def _one_wake(self, session: DeviceSession, at: float) -> tuple[str, float] | None:
+        """The device that heard a request within ONE_WAKE_S before ``at``,
+        when either it or ``session`` is a Home Assistant room (M10): the
+        same "Hey Jarvis", whatever each transcript says. Between two edges
+        the words still decide (``_echo``): two rooms with their own
+        microphones are two people more often than one."""
+        me = session.connection.device_id
+        for d, _w, t in reversed(self._said):
+            if d == me or not 0 <= at - t <= ONE_WAKE_S:
+                continue
+            other = self.sessions.get(d)
+            if session.whole or (other is not None and other.whole):
+                return d, t
+        return None
 
     def _quiet_s(self) -> float:
         """How long a waiting room stays quiet before "One moment": the other

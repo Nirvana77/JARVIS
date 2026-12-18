@@ -13,6 +13,7 @@ itself when its tests are green (the owner's decision, 2026-12-15).
       GET  /jobs                    -> {"jobs": [open jobs]}
       GET  /jobs/<id>/events?after=N&wait=S  -> {"events": [...]}  (long poll)
       POST /jobs/<id>/answer        {qid, text}
+      POST /jobs/<id>/cancel        -> {"cancelled": bool}  (the owner called it off)
     the session, "X-Bridge-Key: <its own key>" (owner.py does this):
       POST /jobs/<id>/ask           {text, timeout?} -> {"answer"}  (blocks)
       POST /jobs/<id>/tell          {text}
@@ -314,6 +315,27 @@ class Bridge:
         if terminal and job["state"] == "running":
             self.launcher.send(terminal, TYPED_PREFIX + text)
 
+    def cancel(self, job_id: str) -> bool:
+        """The owner called it off ("cancel Edith"): the session is stopped
+        and the job closed. Its worktree stays if it left changes there, for
+        the owner to look at. False if the job had already ended."""
+        with self._cond:
+            job = self._job(job_id)
+            if job["state"] != "running":
+                return False
+            job["state"] = "cancelled"
+            job["finished"] = self.clock()
+            # a session waiting in `ask` gets an empty answer and goes on to find itself stopped
+            for box in self._waiting.values():
+                if not box:
+                    box.append("")
+            self._event(job, "failed", "The owner cancelled it.")
+        if getattr(self.launcher, "close_later", False):
+            threading.Thread(target=self._close, args=(job,), name="bridge-close", daemon=True).start()
+        else:
+            self._close(job)
+        return True
+
     # -- the session's side ---------------------------------------------------
 
     def ask(self, job_id: str, key: str, text: str, timeout: float = ASK_TIMEOUT_S) -> str:
@@ -611,6 +633,8 @@ def make_server(bridge: Bridge, host: str, port: int, *, token: str, allow=None)
                     after = int(q.get("after", ["0"])[0])
                     wait = float(q.get("wait", ["0"])[0])
                     return self._reply(200, {"events": bridge.events(parts[1], after, wait)})
+                if method == "POST" and len(parts) == 3 and parts[2] == "cancel":
+                    return self._reply(200, {"cancelled": bridge.cancel(parts[1])})
                 if method == "POST" and len(parts) == 3 and parts[2] == "answer":
                     body = self._body()
                     bridge.answer(parts[1], str(body.get("qid", "")), str(body.get("text", "")))
