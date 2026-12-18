@@ -245,7 +245,7 @@ def test_no_thread_is_left_behind(rig):
     assert set(threading.enumerate()) - before == set()
 
 
-# -- what JARVIS calls it (the owner's idea, 2026-12-16: "Friday") -----------------------------
+# -- what JARVIS calls it (the owner's idea, 2026-12-16; "Edith" until 2026-12-18, then "Edith") -----------------------------
 
 def _real_lines(o):
     """The rig's persona says "<key>"; these tests need the jarvis persona's words."""
@@ -265,14 +265,14 @@ def _named(o, name):
 
 def test_the_lines_use_the_name_it_was_given(rig):
     bridge = FakeBridge()
-    o = _named(declining(rig, bridge), "Friday")
+    o = _named(declining(rig, bridge), "Edith")
 
     async def go():
         await ask_for_calendar(o)
         await until(lambda: bridge.started)
         bridge.push("j1", "question", "Which calendar do you use?", qid="q1")
         await until(lambda: o.pending_questions())
-        assert "Friday" in o.pending_questions()[0]
+        assert "Edith" in o.pending_questions()[0]
         rig.voice.feed("the google one")
         await o._safe_point()
         await until(lambda: bridge.answers)
@@ -280,10 +280,10 @@ def test_the_lines_use_the_name_it_was_given(rig):
         await until(lambda: not o._handovers)
     asyncio.run(go())
     said = notices(o) + rig.voice.spoken
-    assert any("handed it to Friday" in s for s in said), said
-    assert any(s.startswith("Friday has finished") for s in notices(o)), notices(o)
+    assert any("handed it to Edith" in s for s in said), said
+    assert any(s.startswith("Edith has finished") for s in notices(o)), notices(o)
     assert not any("Claude Code" in s or "{name}" in s for s in said), said
-    assert bridge.started[0]["name"] == "Friday"
+    assert bridge.started[0]["name"] == "Edith"
 
 
 def test_unnamed_it_is_claude_code(rig):
@@ -304,15 +304,15 @@ def test_the_name_is_a_setting(tmp_path, monkeypatch):
 
     monkeypatch.setenv("JARVIS_BRIDGE_TOKEN", "t")
     p = tmp_path / "config.toml"
-    p.write_text('[claude_code]\nenabled = true\nurl = "http://h:1"\nname = "  Friday "\n')
+    p.write_text('[claude_code]\nenabled = true\nurl = "http://h:1"\nname = "  Edith "\n')
     c = cfg.load_config(p)
-    assert c.claude_code.name == "Friday"
-    assert build_bridge(c).name == "Friday"
+    assert c.claude_code.name == "Edith"
+    assert build_bridge(c).name == "Edith"
     p.write_text('[claude_code]\nenabled = true\nurl = "http://h:1"\nname = ""\n')
     assert cfg.load_config(p).claude_code.name == "Claude Code"
 
 
-# -- "how is Friday getting on?" ---------------------------------------------------------------
+# -- "how is Edith getting on?" ---------------------------------------------------------------
 
 class ProgressBridge(FakeBridge):
     def __init__(self, job=None, *, down=False, name="Claude Code"):
@@ -343,8 +343,8 @@ def _progress(rig, bridge, text="how is Claude Code getting on", name=None):
 
 
 def test_progress_of_a_running_session(rig):
-    said = _progress(rig, ProgressBridge(dict(RUNNING)), name="Friday")
-    assert said.startswith("Friday is still learning to turn off all your lights"), said
+    said = _progress(rig, ProgressBridge(dict(RUNNING)), name="Edith")
+    assert said.startswith("Edith is still learning to turn off all your lights"), said
     for must in ("12 minutes", "2 commits", "switch every light", "The tests are written."):
         assert must in said, (must, said)
 
@@ -367,8 +367,8 @@ def test_progress_of_a_finished_job(rig):
 
 
 def test_progress_with_nothing_handed_over(rig):
-    said = _progress(rig, ProgressBridge(None), name="Friday")
-    assert "Friday" in said and "nothing" in said.lower()
+    said = _progress(rig, ProgressBridge(None), name="Edith")
+    assert "Edith" in said and "nothing" in said.lower()
 
 
 def test_progress_with_the_bridge_down(rig):
@@ -386,21 +386,38 @@ def test_progress_without_a_bridge(rig):
 
 def test_asking_by_its_name_is_understood(rig):
     """The name is the owner's to choose, so the classifier cannot have been
-    trained on it: "how is Friday doing" is caught by name."""
+    trained on it: "how is Edith doing" is caught by name."""
     from jarvis.core.orchestrator import _progress_asked
 
-    for text in ("how is Friday doing", "How's Friday getting on?", "what is friday doing",
-                 "Any news from Friday?", "jarvis, how far along is Friday", "check on Friday",
+    for text in ("how is Edith doing", "How's Edith getting on?", "what is edith doing",
+                 "Any news from Edith?", "jarvis, how far along is Edith", "check on Edith",
                  "how is the progress", "how's Claude Code doing"):
-        assert _progress_asked(text, "Friday"), text
+        assert _progress_asked(text, "Edith"), text
     for text in ("what day is it, friday?", "remind me on friday", "how is the weather",
                  "play friday I'm in love"):
-        assert not _progress_asked(text, "Friday"), text
+        assert not _progress_asked(text, "Edith"), text
+
+
+def test_asking_for_its_status_is_understood():
+    """2026-12-17, on the laptop: "Hey Jarvis, what is the status of Friday?"
+    matched none of the forms, went to the reasoner, and came back as "a day
+    of the week". Status, done and finished are how the owner asks too."""
+    from jarvis.core.orchestrator import _progress_asked
+
+    for text in ("Hey Jarvis. What is the status of Edith?", "what's the status of edith",
+                 "what's Edith's status", "Edith's status", "status of Edith", "Edith status",
+                 "status update from Edith", "what is Edith's progress", "is Edith done",
+                 "is Edith finished yet", "has Edith finished", "is Edith done yet",
+                 "is Edith still working", "what is Edith up to", "what's edith working on"):
+        assert _progress_asked(text, "Edith"), text
+    for text in ("what is the status of the cluster", "is the washing done", "what's the status",
+                 "has the parcel arrived", "is it finished", "status of my order"):
+        assert not _progress_asked(text, "Edith"), text
 
 
 def test_handle_routes_a_progress_question(rig):
-    bridge = ProgressBridge(dict(RUNNING), name="Friday")
+    bridge = ProgressBridge(dict(RUNNING), name="Edith")
     o = setup(rig, None)
     o.handover = bridge
-    asyncio.run(o.handle("unknown", "how is Friday getting on", 0.1))
-    assert rig.voice.spoken[-1].startswith("Friday is still learning")
+    asyncio.run(o.handle("unknown", "how is Edith getting on", 0.1))
+    assert rig.voice.spoken[-1].startswith("Edith is still learning")

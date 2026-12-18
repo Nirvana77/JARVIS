@@ -505,7 +505,7 @@ class ClaudeCodeConfig:
     enabled: bool = False
     #: the bridge, e.g. http://192.168.0.10:8767
     url: str = ""
-    #: what JARVIS calls it when he speaks of it ("Friday"); the session is
+    #: what JARVIS calls it when he speaks of it ("Edith"); the session is
     #: told the name too
     name: str = "Claude Code"
 

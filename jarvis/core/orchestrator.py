@@ -277,9 +277,11 @@ def _learn_asked(text: str) -> str | None:
     return what or None
 
 
-#: "How is Friday getting on?" (M12): the name is the owner's to choose
+#: "How is Edith getting on?" (M12): the name is the owner's to choose
 #: (``[claude_code] name``), so the classifier was never trained on it and the
-#: question is caught by name, like a request to learn.
+#: question is caught by name, like a request to learn. Status, done and
+#: finished too: "what is the status of Friday?" matched none of these on
+#: 2026-12-17 and the reasoner called Friday a day of the week.
 _PROGRESS_FORMS = (
     r"how(?:'s|\s+is|\s+are)\s+{who}\s+(?:doing|getting\s+on|coming\s+along|going|progressing|"
     r"getting\s+along)",
@@ -287,6 +289,9 @@ _PROGRESS_FORMS = (
     r"(?:any\s+)?(?:news|word|update)s?\s+(?:from|on)\s+{who}",
     r"how\s+far\s+(?:along\s+)?is\s+{who}",
     r"check\s+(?:on|in\s+(?:on|with))\s+{who}",
+    r"(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:status|progress)(?:\s+update)?\s+(?:of|from|on)\s+{who}",
+    r"(?:what(?:'s|\s+is)\s+)?{who}(?:'s)?\s+(?:status|progress)",
+    r"(?:is|has)\s+{who}\s+(?:done|finished|ready|still\s+(?:working|going|at\s+it|busy))",
     r"(?:how(?:'s|\s+is)|what(?:'s|\s+is))\s+the\s+progress",
 )
 
@@ -297,7 +302,7 @@ def _progress_asked(text: str, name: str) -> bool:
     who = "(?:" + "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in sorted(names, key=len, reverse=True)) + ")"
     body = text.strip().rstrip(".!?").strip()
     body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
-    return any(re.fullmatch(form.format(who=who) + r"(?:\s+(?:now|so\s+far|today|then))?", body, re.IGNORECASE)
+    return any(re.fullmatch(form.format(who=who) + r"(?:\s+(?:now|so\s+far|today|then|yet))?", body, re.IGNORECASE)
                for form in _PROGRESS_FORMS)
 
 
@@ -2646,11 +2651,11 @@ class Orchestrator:
     # -- M12: what the factory cannot build, Claude Code builds -------------------------
 
     def _helper_name(self) -> str:
-        """What JARVIS calls Claude Code: ``[claude_code] name``, e.g. "Friday"."""
+        """What JARVIS calls Claude Code: ``[claude_code] name``, e.g. "Edith"."""
         return str(getattr(self.handover, "name", "") or "").strip() or "Claude Code"
 
     async def _claude_progress(self, text: str) -> None:
-        """"How is Friday getting on?": what the bridge knows of the running
+        """"How is Edith getting on?": what the bridge knows of the running
         session (or the last one today), said in a few sentences."""
         name = self._helper_name()
         if self.handover is None:

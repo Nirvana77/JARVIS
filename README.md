@@ -26,7 +26,7 @@ in the k3s cluster, which sends them to the **dev brain** on `kevin-ai` whenever
 it runs and to the **pod brain** otherwise. Both brains share one `data/`
 directory, the cluster's GPU Ollama, and one warm Whisper and one Piper, which
 run as their own pods. What the skill factory cannot build goes from the pod
-to Claude Code ("Friday") through the bridge, which merges to `develop`; the
+to Claude Code ("Edith") through the bridge, which merges to `develop`; the
 builder turns `develop` into the pod image and the watch firmware, on the CPU
 node. The manifests are in the `k8s` repo, `Jarvis/` and `BuildKit/`.
 
@@ -58,7 +58,7 @@ flowchart LR
         whisper["jarvis-whisper pod<br/>small.en on the GPU"]
         voder["jarvis-voder pod<br/>Piper on the CPU"]
         ollama["Ollama (GPU)<br/>qwen3:8b reasoner"]
-        bridge["Claude bridge 'Friday'<br/>systemd --user, :8767"]
+        bridge["Claude bridge 'Edith'<br/>systemd --user, :8767"]
         builder["jarvis-builder"]
         wyoming["wyoming-whisper + wyoming-piper<br/>ns voice, for Home Assistant"]
     end

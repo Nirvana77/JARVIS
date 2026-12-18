@@ -116,7 +116,7 @@ The push deploys the pod. Push to develop only, and never force-push: if the pus
 
 
 def _called(job: dict) -> str:
-    """The owner may have given the session a name of its own ("Friday")."""
+    """The owner may have given the session a name of its own ("Edith")."""
     name = str(job.get("name") or "").strip()
     if not name or name == "Claude Code":
         return ""
