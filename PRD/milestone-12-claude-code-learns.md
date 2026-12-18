@@ -95,6 +95,9 @@ Background questions get a free-text kind beside M2's yes/no.
 ## Its name (2026-12-16)
 
 The owner's idea: JARVIS may call Claude Code something else, "Friday" say.
+(It was Friday until 2026-12-18, then **Edith**: to the reasoner Friday is a
+weekday, "what is the status of Friday?" was answered as one, and the Voice
+PE's Whisper heard it as "the hell are you" and "trying they".)
 `[claude_code] name` (default "Claude Code") fills `{name}` in the five M12
 persona lines (`handed_over`, `claude_asks`, `claude_says`, `claude_done`,
 `claude_failed`), and goes to the bridge with the job, whose brief then tells
@@ -103,7 +106,7 @@ config section, the bridge, the token and the logs still say Claude Code.
 
 ## "How is it getting on?" (2026-12-16)
 
-The owner can ask after the session: "how is Friday doing", "any news from
+The owner can ask after the session: "how is Edith doing", "any news from
 Claude Code", "how's the progress". Caught by name before the classifier
 (`orchestrator._progress_asked`; the name is the owner's choice, so no model
 was trained on it). The brain asks the bridge's `GET /progress` (bearer
@@ -111,5 +114,5 @@ token), which gives the running job, else the last one that ended in the past
 day: what it is learning, minutes so far, the session's last `tell`, whether
 a question waits for the owner or a dialog for a keyboard, and what is on its
 branch (commits past develop and the last one's subject, or files changed
-and not committed). Said as: "Friday is still learning to turn off all your
+and not committed). Said as: "Edith is still learning to turn off all your
 lights, sir, 12 minutes in. 2 commits so far, the last: …. Its last word: …"

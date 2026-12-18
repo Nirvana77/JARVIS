@@ -382,15 +382,15 @@ def test_http_refuses_a_peer_it_does_not_allow(serve, bridge):
 
 def test_the_brief_tells_the_session_its_name(serve):
     job = {"what": "x", "heard": "x", "examples": [], "reason": "r",
-           "worktree": "/w", "branch": "learn-x", "name": "Friday"}
-    assert "Friday" in serve.brief(job, Path("/repo"))
+           "worktree": "/w", "branch": "learn-x", "name": "Edith"}
+    assert "Edith" in serve.brief(job, Path("/repo"))
     job["name"] = "Claude Code"
     assert "calls you" not in serve.brief(job, Path("/repo"))
 
 
 def test_a_job_keeps_the_name_it_was_asked_with(bridge):
-    job = bridge.start(dict(REQUEST, name="Friday"))
-    assert job["name"] == "Friday"
+    job = bridge.start(dict(REQUEST, name="Edith"))
+    assert job["name"] == "Edith"
 
 
 # -- "how is it getting on?" (the owner's ask, 2026-12-16) ----------------------------------
