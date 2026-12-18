@@ -18,6 +18,14 @@ edge. Then that room's edge listens a few seconds without the wake word, so
 "explain it" just works. No room known: the default speaker, as M9 did. The
 motorcycle alarm (``everywhere``) goes to the default speaker, every room
 and the watch.
+
+M10 part D: a speaker may be an **Assist satellite** (the Voice PE, room
+``voice-pe``, in the bedroom). It gets the same WAV URL, through
+``assist_satellite.start_conversation``: said, and then the Voice PE listens
+without the wake word, so the answer comes back as a ``/converse`` turn. The
+motorcycle alarm, which nobody is asked to answer, is
+``assist_satellite.announce``. ``say_in`` says what JARVIS said in a room
+after that room's turn was over (known issue #24) on the room's own speaker.
 """
 
 from __future__ import annotations
@@ -34,6 +42,12 @@ log = logging.getLogger(__name__)
 
 #: announcement files are deleted after this long: long enough for a slow fetch
 KEEP_AUDIO_S = 15 * 60
+#: M10 part D: an entity of this domain is a voice satellite (the Voice PE)
+SATELLITE = "assist_satellite."
+
+
+def is_satellite(entity: str) -> bool:
+    return entity.startswith(SATELLITE)
 
 
 def wav_bytes(pcm, rate: int) -> bytes:
@@ -97,21 +111,34 @@ class Announcer:
         (self.audio_dir / name).write_bytes(wav_bytes(pcm, rate))
         return name
 
-    def _play(self, name: str, entity: str) -> None:
+    def _play(self, name: str, entity: str, text: str = "", listen: bool = False) -> None:
+        url = f"{self.public_url}/announce/{name}"
+        if is_satellite(entity):
+            # Home Assistant fetches the URL itself and streams it to the
+            # satellite; the text is only what it shows. start_conversation
+            # then runs the satellite's pipeline from the microphone, without
+            # the wake word: its answer is a /converse turn.
+            if listen:
+                service, data = "start_conversation", {"start_media_id": url, "start_message": text}
+            else:
+                service, data = "announce", {"media_id": url, "message": text}
+            self.ha.call("assist_satellite", service, {"entity_id": entity, **data},
+                         timeout_s=self.PLAY_TIMEOUT_S)
+            return
         self.ha.call("music_assistant", "play_announcement", {
             "entity_id": entity,
-            "url": f"{self.public_url}/announce/{name}",
+            "url": url,
             "announce_volume": self.volume,
         }, timeout_s=self.PLAY_TIMEOUT_S)
 
-    async def _on_speaker(self, text: str, entity: str) -> bool:
+    async def _on_speaker(self, text: str, entity: str, *, listen: bool = False) -> bool:
         if not self._can_play(entity):
             return False
         try:
             name = await asyncio.to_thread(self._render, text)
             if name is None:
                 return False
-            await asyncio.to_thread(self._play, name, entity)
+            await asyncio.to_thread(self._play, name, entity, text, listen)
             return True
         except Exception as exc:  # noqa: BLE001
             log.warning("announcement on %s failed (%s)", entity, type(exc).__name__)
@@ -151,7 +178,13 @@ class Announcer:
             room = None  # it could not take it: the default speaker, nobody listens
         if room:
             self._speaking_in(room, text)
-        if await self._on_speaker(text, entity or self.speaker_entity):
+        entity = entity or self.speaker_entity
+        if is_satellite(entity):
+            # it listens for the answer itself
+            if await self._on_speaker(text, entity, listen=True):
+                where.append(room or entity)
+            return
+        if await self._on_speaker(text, entity):
             where.append("nest")
             if room:
                 try:
@@ -174,11 +207,30 @@ class Announcer:
                 if room in self.room_speakers:
                     self._speaking_in(room, text)
         speakers = [self.speaker_entity, *self.room_speakers.values()]
+        rooms_of = {e: r for r, e in self.room_speakers.items()}
         for entity in dict.fromkeys(e for e in speakers if e):
-            if await self._on_speaker(text, entity) and "nest" not in where:
-                where.append("nest")
+            if not await self._on_speaker(text, entity):
+                continue
+            label = rooms_of.get(entity, entity) if is_satellite(entity) else "nest"
+            if label not in where:
+                where.append(label)
         if self.rooms is None:
             return
         for room in self.rooms.rooms():
             if room not in self.room_speakers and await self._in_room(room, text):
                 where.append(room)
+
+    async def say_in(self, room: str, text: str) -> list[str]:
+        """What JARVIS said in ``room`` after that room's turn was over (the
+        Voice PE's ``/converse`` answer had gone back: known issue #24). On
+        the room's own speaker; a question with the satellite listening, so it
+        can be answered. A room with no speaker of its own: where you are."""
+        entity = self.room_speakers.get(room, "")
+        if not entity:
+            return await self.say(text)
+        listen = is_satellite(entity) and text.rstrip().endswith("?")
+        if await self._on_speaker(text, entity, listen=listen):
+            where = [room if is_satellite(entity) else "nest"]
+            log.info("attention: said %r late in %s", text[:80], room)
+            return where
+        return await self.say(text)

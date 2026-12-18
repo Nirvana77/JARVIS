@@ -109,8 +109,25 @@ Decided while building it:
   pipeline does anyway. In the **living room** the Nest is the speaker.
   For a Voice PE answer that is moot while it stands in the bedroom; it
   decides part D's announcements (`[home] room_speakers`: bedroom → the
-  Voice PE, living room → the Nest). For now the Voice PE stands next to the
-  laptop in the living room for the side-by-side check, and moves after.
+  Voice PE, living room → the Nest). It stood next to the laptop for the
+  side-by-side check, and moved to the bedroom on 2026-12-18 (its Home
+  Assistant area is Bedroom).
+- **Part D, 2026-12-18.** The pod's `room_speakers` names the Voice PE for
+  room `voice-pe` (its `/converse` device id):
+  - an announcement while the owner last spoke to it is
+    `assist_satellite.start_conversation` with the same WAV URL the Nest
+    gets: said in the alan voice, then the Voice PE listens without the wake
+    word and the answer is an ordinary `/converse` turn ("explain it",
+    "silence it"). The motorcycle alarm is `assist_satellite.announce`.
+    Home Assistant fetches the URL and streams it to the satellite.
+  - the satellite `listening`/`processing`/`responding` counts as a
+    conversation (`AttentionSettings.satellites`, every satellite among the
+    speakers), and its going back to idle is a break.
+  - lines said in its room after the `/converse` answer went back are said
+    on it (known issue #24, fixed): `announce`, or `start_conversation` for
+    a question. The standby line is not.
+  - not done: `ask_question` (a plain yes/no) — `start_conversation` already
+    brings the answer back through JARVIS, which does its own yes/no.
 
 ## Parts, in build order
 

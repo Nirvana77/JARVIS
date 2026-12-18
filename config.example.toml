@@ -264,11 +264,16 @@ ssid_prefix = "Navanda"      # home = the SSID starts with this (not GPS)
 away_grace_s = 120           # a WiFi drop shorter than this changes nothing
 dnd_entity = "sensor.samsung_galaxy_fold_7_do_not_disturb_sensor"   # not "off" = only the bike
 media_players = []           # playing -> stopped on one of these is a good moment to speak
-speaker = ""                 # Music Assistant player for play_announcement; "" = the watch only
+speaker = ""                 # Music Assistant player (play_announcement) or an assist_satellite; "" = the watch only
 # M11: an announcement is said in the room you last spoke to JARVIS in, and
 # that room then hears "explain it" / "silence it" without the wake word. A
 # room named here plays it on its speaker; any other room on its own edge.
-room_speakers = {}           # e.g. { livingroom = "media_player.living_room_speaker_2" }
+# M10 part D: a speaker may be an Assist satellite (the Voice PE, whose room
+# is its /converse device id): said with start_conversation, so it then
+# listens without "Hey Jarvis". Its listening/processing/responding counts as
+# a conversation, and what JARVIS says there after the answer is said on it.
+room_speakers = {}           # e.g. { livingroom = "media_player.living_room_speaker_2",
+                             #        voice-pe = "assist_satellite.home_assistant_voice_094ce6_assist_satellite" }
 announce_volume = 60
 poll_s = 10
 

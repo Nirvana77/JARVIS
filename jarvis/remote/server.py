@@ -133,24 +133,39 @@ class TextConnection(EdgeConnection):
     """M10: a room with no socket, microphone or speaker of its own (the Voice
     PE, through Home Assistant). What JARVIS says to it is collected as text
     for the /converse answer; it never asks for speech, so ``RemoteLink.say``
-    sends the text and returns without waiting on a playback."""
+    sends the text and returns without waiting on a playback.
 
-    def __init__(self, device_id: str) -> None:
+    What it says between /converse calls (a turn past the limit, a background
+    job's notice or question) goes to ``late(line)`` (M10 part D: said on the
+    Voice PE), except the standby line: nobody needs telling that JARVIS
+    stopped listening to a room that is not listening either."""
+
+    def __init__(self, device_id: str, late=None) -> None:
         super().__init__(None, device_id)
         #: the lines of the /converse call in progress, or None between calls
         self.lines: list[str] | None = None
+        #: ``(line) -> None``, on the event loop; None = logged, not delivered
+        self.late = late
+        #: the orchestrator just went to standby: its next line is the standby line
+        self._standby_next = False
 
     async def send(self, msg: dict) -> bool:
-        if msg.get("type") == P.S2C.TEXT and msg.get("from", "jarvis") != "system":
+        kind = msg.get("type")
+        if kind == P.S2C.STATE:
+            self._standby_next = msg.get("value") == "standby"
+            return True
+        if kind == P.S2C.TEXT and msg.get("from", "jarvis") != "system":
             line = (msg.get("text") or "").strip()
             if not line:
                 return True
+            standby, self._standby_next = self._standby_next, False
             if self.lines is not None:
                 self.lines.append(line)
+            elif standby:
+                log.debug("%s: the standby line, not announced: %r", self.device_id, line)
+            elif self.late is not None:
+                self.late(line)
             else:
-                # After the answer went back (a turn past the limit, a
-                # background job's notice): nobody is listening here. M10
-                # part D says these on the Voice PE; until then, logged.
                 log.info("%s: said after its /converse answer, not delivered: %r",
                          self.device_id, line[:120])
         return True
@@ -319,6 +334,8 @@ CONVERSE_TIMEOUT_S = 25.0
 HOLDING = "I'm working on it, sir."
 #: and one that never got the floor, because another room's conversation ran on
 BUSY = "One moment, sir. I'm in the middle of a conversation in another room."
+#: M10 part D: late lines this close together are said as one announcement
+LATE_GATHER_S = 0.4
 
 
 def _words(text: str) -> str:
@@ -886,6 +903,11 @@ class RemoteServer:
         self._said: deque = deque(maxlen=8)
         #: M11 part D: device -> when it was last spoken to (`owner_room`)
         self._heard: dict[str, float] = {}
+        #: M10 part D: ``async (device_id, text)``, what says a text room's
+        #: late lines (the announcer's ``say_in``); None = they are logged
+        self.late_lines = None
+        self._late: dict[str, list[str]] = {}
+        self._late_tasks: dict[str, asyncio.Task] = {}
         #: client key -> when it may try again, and how many times it has failed
         self._backoff: dict[str, float] = {}
         self._failures: dict[str, int] = {}
@@ -1867,7 +1889,7 @@ class RemoteServer:
             # A real edge's name: its memory and its turns are not a caller's to take.
             raise ValueError(f"{device_id} is an edge's device id")
         session = DeviceSession(
-            connection=TextConnection(device_id),
+            connection=TextConnection(device_id, late=lambda line: self._late_line(device_id, line)),
             mode=Mode.ALWAYS,
             previous_mode=None,
             window=HoldWindow(0),
@@ -1890,8 +1912,9 @@ class RemoteServer:
         empty here. ``continue_conversation`` when the turn ended in a
         question: Home Assistant then reopens the mic without the wake word,
         and the answer is the next call. A turn still running at
-        ``timeout_s`` answers ``HOLDING``; what it says later is not
-        delivered here (M10 part D). No thread: it waits on the event loop.
+        ``timeout_s`` answers ``HOLDING``; what it says later goes to
+        ``late_lines`` (M10 part D: said on the Voice PE). No thread: it
+        waits on the event loop.
         """
         session = self._text_session(device_id)
         limit = CONVERSE_TIMEOUT_S if timeout_s is None else timeout_s
@@ -1933,6 +1956,30 @@ class RemoteServer:
             "continue_conversation": bool(lines) and lines[-1].rstrip().endswith("?"),
             "conversation_id": conversation_id,
         }
+
+    def _late_line(self, device_id: str, line: str) -> None:
+        """A text room heard from JARVIS after its answer went back (M10
+        part D, known issue #24). Gathered for ``LATE_GATHER_S``, so a notice
+        of two sentences is one announcement, then handed to ``late_lines``
+        (the announcer: said on the Voice PE). No announcer: logged."""
+        if self.late_lines is None:
+            log.info("%s: said after its /converse answer, not delivered: %r", device_id, line[:120])
+            return
+        self._late.setdefault(device_id, []).append(line)
+        task = self._late_tasks.get(device_id)
+        if task is None or task.done():
+            self._late_tasks[device_id] = asyncio.ensure_future(self._deliver_late(device_id))
+
+    async def _deliver_late(self, device_id: str) -> None:
+        await asyncio.sleep(LATE_GATHER_S)
+        text = " ".join(self._late.pop(device_id, []))
+        if not text:
+            return
+        log.info("%s: said after its /converse answer, announcing: %r", device_id, text[:120])
+        try:
+            await self.late_lines(device_id, text)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("%s: could not announce a late line: %s", device_id, exc)
 
     # -- where the owner is, and announcing there (M11 part D) ------------
 

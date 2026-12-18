@@ -387,7 +387,13 @@ three full runs: it is the next thing to fix in the test suite.
 ## 24. A Voice PE turn's late lines are not said anywhere
 
 **Seen:** 2026-12-17, building M10 part B (`POST /converse`).
-**Status:** open, by design until M10 part D.
+**Status:** fixed 2026-12-18 (M10 part D). Late lines go to
+`RemoteServer.late_lines`, the announcer's `say_in`, gathered for
+`LATE_GATHER_S` into one announcement on the room's speaker: the Voice PE
+(`assist_satellite.announce`, or `start_conversation` when the line is a
+question, so a background "Shall I hand it to Edith?" can be answered). The
+standby line is dropped (`TextConnection` knows it by the `standby` state
+before it). With attention off, they are still only logged.
 
 A `/converse` turn returns what JARVIS said in it, within
 `CONVERSE_TIMEOUT_S` (25 s, Home Assistant's agent limit is about 30 s).
