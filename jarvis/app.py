@@ -453,6 +453,9 @@ def run_server_mode(config: Config) -> int:
     built.append(orchestrator)
     if attention is not None:
         orchestrator.session_listeners.append(attention.session_ended)
+        # M10 part D: what JARVIS says in the Voice PE's room after its
+        # answer went back is said on the Voice PE (known issue #24)
+        server.late_lines = attention.speaker.say_in
         print(
             f"· attention: hooks :{config.attention.hooks_port} · "
             f"home: {'Home Assistant' if attention.home else 'unknown (no [home] url / HA_TOKEN)'} · "

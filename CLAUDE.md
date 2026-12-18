@@ -132,7 +132,9 @@ Follow this order for any PRD/milestone item — don't skip or reorder steps:
    to the bridge (`Orchestrator._follow`), whose long polls (up to 25 s) are
    each an `asyncio.to_thread`; a cancelled one ends when its poll returns —
    and, since M10, `POST /converse` (`RemoteServer.converse`), which starts
-   no thread: it waits on the event loop for the turn it submitted. A leaked or runaway thread doesn't fail a test on
+   no thread: it waits on the event loop for the turn it submitted; its late
+   lines (part D) are one asyncio task per burst (`_deliver_late`), whose
+   render and Home Assistant call are each an `asyncio.to_thread`. A leaked or runaway thread doesn't fail a test on
    its own, so check for one explicitly:
    - **Tests**: compare `threading.enumerate()` before and after the code
      under test. A test that starts a thread must leave none behind once it
@@ -433,7 +435,7 @@ same orchestrator runs with a real mic (`audio/`), typed text
 | `factory/` | the skill factory: `flows.py` (teach/edit/revert/remove dialogs), `jobs.py` (background build → validate → permission → sandbox), `claude_client.py` (the only Anthropic caller), `validate.py` (AST allowlist), `sandbox.py` |
 | `remote/` | M3 brain/edge split: `protocol.py`, `server.py`, `edge.py`, `addressing.py`, `intake.py`, `pairing.py`, `firmware.py` (OTA), `powerlog.py`, `supervisor.py` (starts/adopts the two services) |
 | `knowledge/` | M5 RAG: `store.py`, `ingest.py`, `answer.py`, `Knowledge.watch` |
-| `attention/` | M9: JARVIS speaks first. `policy.py` (the decision table: now / hold for a break / welcome back / digest), `sources.py` (Alertmanager webhook, cybernews `/api/stories`), `home.py` (Home Assistant, presence = the phone on the home WiFi), `announce.py` (Piper WAV → Music Assistant `play_announcement` on the Nest, else the watch), `hooks.py` (port 8766: `POST /alerts`, `GET /announce/<id>.wav`), `store.py` (`data/attention/state.json`, shared, with the one-brain lease). M11 part D: said in the room you last spoke in (`[home] room_speakers`, else that room's edge via `RemoteServer.announce_in`), which then hears "explain it" / "silence it" without the wake word |
+| `attention/` | M9: JARVIS speaks first. `policy.py` (the decision table: now / hold for a break / welcome back / digest), `sources.py` (Alertmanager webhook, cybernews `/api/stories`), `home.py` (Home Assistant, presence = the phone on the home WiFi), `announce.py` (Piper WAV → Music Assistant `play_announcement` on the Nest, else the watch), `hooks.py` (port 8766: `POST /alerts`, `GET /announce/<id>.wav`), `store.py` (`data/attention/state.json`, shared, with the one-brain lease). M11 part D: said in the room you last spoke in (`[home] room_speakers`, else that room's edge via `RemoteServer.announce_in`), which then hears "explain it" / "silence it" without the wake word. M10 part D: a speaker may be an `assist_satellite` (the Voice PE, room `voice-pe`, in the bedroom: `start_conversation`, so it listens for the answer itself); it talking counts as busy, and what JARVIS says there after a `/converse` answer is said on it (`RemoteServer.late_lines` → `Announcer.say_in`) |
 | `learning/` | M7: `interactions.py` (the per-turn log), `phrasings.py` (words learned from confirmed turns, the corpus's third source), `state.py` (daily caps, disabled skills, events, confusions), `cli.py`. Locked atomic writes: `data/` is shared with the pod |
 | `app.py`, `__main__.py`, `config.py` | assembly per mode, the CLI, `config.toml` + `.env` |
 

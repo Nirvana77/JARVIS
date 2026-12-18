@@ -37,6 +37,9 @@ __all__ = ["Attention", "AttentionSettings", "build_attention"]
 #: how far back a news poll looks; read and escalated flags change within it
 NEWS_WINDOW_S = 48 * 3600.0
 _NOT_PLAYING = ("idle", "paused", "off", "standby", "unavailable", "unknown")
+#: M10 part D: an Assist satellite (the Voice PE) in one of these states is in
+#: a conversation; back to anything else, the conversation is over
+_SATELLITE_TALKING = ("listening", "processing", "responding")
 #: M11 part D: "explain it" / "silence it" are about what was said this recently
 FOLLOW_UP_WINDOW_S = 15 * 60.0
 #: and "silence it" keeps that alert or product to itself for this long
@@ -60,6 +63,8 @@ class AttentionSettings:
     news_interval_s: float = 120.0
     lease_s: float = 30.0
     poll_s: float = 0.0        # Home Assistant polled every tick when 0
+    #: M10 part D: the voice satellites among the speakers (the Voice PE)
+    satellites: tuple[str, ...] = ()
 
     @classmethod
     def from_config(cls, config) -> "AttentionSettings":
@@ -70,7 +75,14 @@ class AttentionSettings:
             max_interrupts_per_hour=a.max_interrupts_per_hour, quiet_start=a.quiet_start,
             quiet_end=a.quiet_end, timezone=config.general.timezone,
             welcome_delay_s=a.welcome_delay_s, news_interval_s=a.news_interval_s, poll_s=h.poll_s,
+            satellites=_satellites(h.speaker, *h.room_speakers.values()),
         )
+
+
+def _satellites(*entities: str) -> tuple[str, ...]:
+    from jarvis.attention.announce import is_satellite
+
+    return tuple(dict.fromkeys(e for e in entities if e and is_satellite(e)))
 
 
 def _minutes(hhmm: str) -> int:
@@ -98,6 +110,8 @@ class Attention:
         self._break = False
         self._dnd: bool | None = None
         self._playing: set[str] = set()
+        #: M10 part D: satellites in a conversation right now
+        self._talking: set[str] = set()
         self._was_quiet = False
         self._welcome_at: float | None = None
         self._next_news = 0.0
@@ -259,6 +273,15 @@ class Attention:
             elif player in self._playing and state in _NOT_PLAYING:
                 self._playing.discard(player)
                 self._break = True
+        for satellite in s.satellites:
+            state = await asyncio.to_thread(get, satellite)
+            if state is None:
+                continue            # unreadable: no change
+            if state in _SATELLITE_TALKING:
+                self._talking.add(satellite)
+            elif satellite in self._talking:
+                self._talking.discard(satellite)
+                self._break = True  # a Voice PE conversation just ended
 
     async def _poll_news(self, now: float) -> list[dict] | None:
         if self.feed is None or now < self._next_news:
@@ -293,7 +316,7 @@ class Attention:
             self._was_quiet = quiet
             home = self.presence.state == "home"
             sit = Situation(
-                home=home, dnd=bool(self._dnd), quiet=quiet, in_session=bool(self.busy()),
+                home=home, dnd=bool(self._dnd), quiet=quiet, in_session=bool(self.busy()) or bool(self._talking),
                 interrupts_last_hour=len(state["interrupts"]), max_interrupts=s.max_interrupts_per_hour,
             )
             incoming = [Item.from_json(d) for d in state["inbox"]]
