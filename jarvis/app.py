@@ -32,6 +32,10 @@ from jarvis.skills.registry import CHECKOUT_LEARNED_DIR, Registry, migrate_learn
 
 log = logging.getLogger(__name__)
 
+#: how long a "Hey Jarvis" on the laptop may wait to learn whether the Voice PE
+#: woke too (a Home Assistant state read; it failing counts as no)
+SATELLITE_PROBE_TIMEOUT_S = 1.5
+
 
 # -- skills ---------------------------------------------------------------------
 
@@ -456,6 +460,18 @@ def run_server_mode(config: Config) -> int:
         # M10 part D: what JARVIS says in the Voice PE's room after its
         # answer went back is said on the Voice PE (known issue #24)
         server.late_lines = attention.speaker.say_in
+        # "repeat that" after an announcement says the announcement (2026-12-19)
+        attention.speaker.on_said = orchestrator.note_announced
+        # one "Hey Jarvis" heard by the laptop and the Voice PE: the Voice PE
+        # answers; a short timeout, because the laptop's request waits on it
+        if config.home.url and config.ha_token:
+            from jarvis.attention.announce import satellite_probe
+            from jarvis.attention.home import HomeAssistant
+
+            server.satellite_awake = satellite_probe(
+                HomeAssistant(config.home.url, config.ha_token, timeout_s=SATELLITE_PROBE_TIMEOUT_S),
+                config.home.room_speakers,
+            )
         print(
             f"· attention: hooks :{config.attention.hooks_port} · "
             f"home: {'Home Assistant' if attention.home else 'unknown (no [home] url / HA_TOKEN)'} · "
