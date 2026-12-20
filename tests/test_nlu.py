@@ -146,6 +146,19 @@ def test_lights_take_the_home_assistant_requests(trained_with_builtins):
         assert clf.predict(text)[0] == other
 
 
+def test_music_takes_the_music_requests_and_not_the_lights(trained_with_builtins):
+    """2026-12-20, on the Voice PE: "Turn off the music." was unknown. It is
+    `music`, and never `lights`, whose "off" would switch the house dark."""
+    clf = trained_with_builtins
+    for text in ("Turn off the music.", "Turn off the music on my home assistant.",
+                 "stop the music", "pause the music", "resume the music", "turn the music back on"):
+        label, conf = clf.predict(text)
+        assert label == "music", f"{text!r} -> {label} ({conf:.2f})"
+    for text in ("turn off the lights", "turn off all my home assistant lights", "lights on"):
+        assert clf.predict(text)[0] == "lights", text
+    assert clf.predict("play never gonna give you up")[0] == "play"
+
+
 def test_gibberish_is_unknown(trained):
     clf, _, _ = trained
     for junk in ("asdf qwer zxcv", "blorp gnnn wibble frotz", ""):
