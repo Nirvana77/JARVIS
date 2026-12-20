@@ -274,6 +274,12 @@ speaker = ""                 # Music Assistant player (play_announcement) or an 
 # a conversation, and what JARVIS says there after the answer is said on it.
 room_speakers = {}           # e.g. { livingroom = "media_player.living_room_speaker_2",
                              #        voice-pe = "assist_satellite.home_assistant_voice_094ce6_assist_satellite" }
+# "Play my Gameing playlist": the `play` skill plays through Music Assistant,
+# on the player of the device asked from or of the room named ("in the
+# bedroom"), on all of them for "everywhere", else on `speaker`.
+music_players = {}           # e.g. { voice-pe = "media_player.home_assistant_voice_094ce6",
+                             #        bedroom = "media_player.home_assistant_voice_094ce6",
+                             #        "living room" = "media_player.living_room_speaker_2" }
 announce_volume = 60
 poll_s = 10
 

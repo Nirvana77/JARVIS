@@ -159,6 +159,21 @@ def test_music_takes_the_music_requests_and_not_the_lights(trained_with_builtins
     assert clf.predict("play never gonna give you up")[0] == "play"
 
 
+def test_play_takes_what_was_said_on_the_voice_pe(trained_with_builtins):
+    """2026-12-20: both reached `play`, whose browser played nothing. They
+    still must, now that it plays through Music Assistant; and resuming the
+    paused music stays `music`."""
+    clf = trained_with_builtins
+    for text in ("Play my YouTube playlist called Gaming on YouTube Music.",
+                 "Start the playlist on YouTube on the whole system.",
+                 "play my gaming playlist", "play some jazz in the bedroom",
+                 "play songs by queen everywhere"):
+        label, conf = clf.predict(text)
+        assert label == "play", f"{text!r} -> {label} ({conf:.2f})"
+    for text in ("resume the music", "turn the music back on", "stop the music"):
+        assert clf.predict(text)[0] == "music", text
+
+
 def test_gibberish_is_unknown(trained):
     clf, _, _ = trained
     for junk in ("asdf qwer zxcv", "blorp gnnn wibble frotz", ""):

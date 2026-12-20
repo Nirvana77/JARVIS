@@ -86,6 +86,8 @@ def test_dispatch_unknown_skill_raises_skillnotfound(config):
 
 
 def test_dispatch_drops_params_the_skill_does_not_declare(config, monkeypatch):
+    # no Home Assistant: `play` would otherwise play "lofi" on the real speaker
+    config = replace(config, home=replace(config.home, url=""))
     reg = Registry.discover(config)
     seen = {}
     monkeypatch.setattr(play.webbrowser, "open", lambda url: seen.setdefault("url", url))
