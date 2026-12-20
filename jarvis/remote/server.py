@@ -906,6 +906,10 @@ class RemoteServer:
         #: M10 part D: ``async (device_id, text)``, what says a text room's
         #: late lines (the announcer's ``say_in``); None = they are logged
         self.late_lines = None
+        #: ``() -> bool``: a voice satellite (the Voice PE) heard its wake word
+        #: and is taking a request now (``announce.satellite_probe``, a Home
+        #: Assistant read). None: nothing to ask, the laptop answers as before
+        self.satellite_awake = None
         self._late: dict[str, list[str]] = {}
         self._late_tasks: dict[str, asyncio.Task] = {}
         #: client key -> when it may try again, and how many times it has failed
@@ -1627,7 +1631,8 @@ class RemoteServer:
 
     # -- the gate ------------------------------------------------------
 
-    async def _admit(self, session: DeviceSession, text: str, *, woke: bool = False) -> str | None:
+    async def _admit(self, session: DeviceSession, text: str, *, woke: bool = False,
+                     deferred: bool = False) -> str | None:
         """One transcript, through the mode commands and then the gate.
 
         ``woke``: the edge's own wake word fired in this segment (M11). It is
@@ -1685,6 +1690,16 @@ class RemoteServer:
             return
         if routed.kind != "jarvis":
             return
+
+        if woke and not session.whole and not deferred and await self._satellite_awake():
+            # One "Hey Jarvis", the laptop and the Voice PE: the Voice PE
+            # answers (2026-12-19, the owner in the bedroom). Its copy comes
+            # later; this one waits for it.
+            if session.waiting is not None and not session.waiting.done():
+                session.waiting.cancel()
+            session.waiting = asyncio.ensure_future(
+                self._defer_to_satellite(session, text, woke, time.monotonic()))
+            return "waiting"
 
         if not self._holds_floor(session):
             if not await self._floor_for(session, text, woke=woke):
@@ -1799,6 +1814,40 @@ class RemoteServer:
                 return d, t
         return None
 
+    async def _satellite_awake(self) -> bool:
+        """Whether a voice satellite woke too. A failed read is no."""
+        probe = self.satellite_awake
+        if probe is None:
+            return False
+        try:
+            return bool(await asyncio.to_thread(probe))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not ask whether the Voice PE is awake: %s", exc)
+            return False
+
+    async def _defer_to_satellite(self, session: DeviceSession, text: str, woke: bool,
+                                  at: float) -> None:
+        """The satellite woke on the same "Hey Jarvis": wait up to ONE_WAKE_S
+        for its copy, then drop this one. None comes (it heard nothing it
+        could send): this room takes it after all."""
+        me = session.connection.device_id
+        while time.monotonic() - at < ONE_WAKE_S:
+            if self.sessions.get(me) is not session:
+                return  # it went away
+            if self._satellite_heard_since(at - ONE_WAKE_S):
+                log.info("%s: %r dropped, the Voice PE heard it too and answers it", me, text)
+                return
+            await asyncio.sleep(0.1)
+        log.info("%s: the Voice PE was awake but sent nothing; %r is answered here", me, text)
+        await self._admit(session, text, woke=woke, deferred=True)
+
+    def _satellite_heard_since(self, since: float) -> bool:
+        for d, _w, t in self._said:
+            other = self.sessions.get(d)
+            if t >= since and other is not None and other.whole:
+                return True
+        return False
+
     def _quiet_s(self) -> float:
         """How long a waiting room stays quiet before "One moment": the other
         device's copy of the same request may yet arrive, and an echo is
@@ -1846,7 +1895,7 @@ class RemoteServer:
                 return
             if self.link.floor_free:
                 self._give_floor(session)
-                await self._admit(session, text, woke=woke)
+                await self._admit(session, text, woke=woke, deferred=True)
                 return
             if not said and not session.whole and time.monotonic() - arrived >= self._quiet_s():
                 # (A text room hears only its final answer: no aside for it.)

@@ -306,6 +306,32 @@ def _progress_asked(text: str, name: str) -> bool:
                for form in _PROGRESS_FORMS)
 
 
+#: "Repeat that." (2026-12-19, on the Voice PE after an announcement): went
+#: to the reasoner twice, which had nothing to repeat. Caught before the
+#: classifier, as the progress question is. Only what asks to hear the last
+#: thing again: "repeat after me" and "repeat the news" are other requests.
+_ASK = r"(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+_REPEAT_FORMS = (
+    _ASK + r"(?:repeat|say)\s+(?:that|it)\s+again",
+    _ASK + r"repeat(?:\s+(?:that|it|yourself|what\s+you\s+(?:just\s+)?said"
+           r"|the\s+last\s+(?:thing|line|message|announcement)(?:\s+you\s+said)?))?(?:\s+again)?",
+    r"what\s+did\s+you\s+(?:just\s+)?say",
+    r"come\s+again",
+    r"pardon(?:\s+me)?",
+    r"i\s+did(?:n't|\s+not)\s+(?:catch|hear)\s+(?:that|you)",
+)
+
+
+def _repeat_asked(text: str) -> bool:
+    """Whether the owner asks to hear the last thing JARVIS said again."""
+    body = re.sub(r"[,.!?]", " ", text.strip().lower())
+    body = re.sub(r"\s+", " ", body).strip()
+    body = re.sub(r"^(?:hey\s+)?jarvis\s+", "", body)
+    body = re.sub(r"\s+jarvis$", "", body)
+    body = re.sub(r"^(?:sorry|excuse\s+me)\s+", "", body)
+    return any(re.fullmatch(form + r"(?:\s+please)?", body) for form in _REPEAT_FORMS)
+
+
 #: "Cancel the request, Edith." (2026-12-18, said and not understood): stop
 #: the session. Caught by name like the progress question; the name is what
 #: keeps "cancel the timer" and "stop the music" out of it.
@@ -399,6 +425,11 @@ class Orchestrator:
             idle_forget_s=config.memory.idle_forget_s,
             max_facts=config.memory.max_facts,
         )
+        #: "repeat that": each device's last answer and the last announcement,
+        #: as (order, text); order is a counter, so the later one always wins
+        self._last_said: dict[str, tuple[int, str]] = {}
+        self._announced: tuple[int, str] | None = None
+        self._said_order = 0
         #: what has been said back in the turn in flight (None between turns)
         self._turn_said: list[str] | None = None
         #: the `note` skill's own log, which "forget about …" also edits
@@ -892,6 +923,8 @@ class Orchestrator:
                 await aloud
             said, self._turn_said = self._turn_said, None
             record, self._record = self._record, None
+            if said:
+                self._last_said[device] = (self._next_said(), " ".join(said))
             if said is not None:  # None: the turn was "forget everything"
                 self.memory.device(device).add_turn(text, " ".join(said))
                 record["said"] = " ".join(said)
@@ -900,6 +933,29 @@ class Orchestrator:
                 if self.learning.settings.log:
                     self.learning.log.append(record)
                 self._previous = dict(record, at=self._clock())
+
+    # -- "repeat that" (2026-12-19) ----------------------------------------------------
+
+    def _next_said(self) -> int:
+        self._said_order += 1
+        return self._said_order
+
+    def note_announced(self, text: str) -> None:
+        """An announcement was said (the attention loop's ``Announcer``):
+        "repeat that" after it, in any room, says it again."""
+        if text:
+            self._announced = (self._next_said(), text)
+
+    async def _repeat(self) -> None:
+        """Say again the last thing said here: this device's last answer or
+        the last announcement, whichever came later. Not run again: said."""
+        self._note_path("repeat")
+        mine = self._last_said.get(self._device())
+        last = max((x for x in (mine, self._announced) if x is not None), default=None)
+        if last is None:
+            await self._speak(self.persona.line("repeat_nothing", "I haven't said anything to repeat, sir."))
+            return
+        await self._speak(last[1])
 
     # -- asked again: the answer was wrong (the owner, 2026-10-03) ----------------------
 
@@ -912,7 +968,7 @@ class Orchestrator:
         if prev is None or self.standby:
             return None
         name = self._helper_name()
-        if _progress_asked(text, name) or _cancel_asked(text, name):
+        if _progress_asked(text, name) or _cancel_asked(text, name) or _repeat_asked(text):
             # answered from the bridge, each time: asking again is asking again
             # (2026-12-18: the third "what is Edith doing?" went to the reasoner)
             return None
@@ -1003,6 +1059,9 @@ class Orchestrator:
         return "reply" if action == "none" else action
 
     async def handle(self, label: str, text: str, confidence: float = 1.0) -> None:
+        if not self.standby and _repeat_asked(text):
+            await self._repeat()
+            return
         if not self.standby and _cancel_asked(text, self._helper_name()):
             await self._cancel_helper()
             return

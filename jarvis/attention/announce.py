@@ -50,6 +50,21 @@ def is_satellite(entity: str) -> bool:
     return entity.startswith(SATELLITE)
 
 
+#: a satellite in one of these states heard its wake word and is taking a request
+AWAKE = ("listening", "processing")
+
+
+def satellite_probe(ha, room_speakers: dict[str, str]):
+    """``() -> bool``: is a voice satellite awake now (it heard "Hey Jarvis")?
+    The brain asks it when the laptop's wake word fires, so that the Voice
+    PE beside it answers instead (2026-12-19). None: no satellite, or no Home
+    Assistant to ask."""
+    satellites = [e for e in room_speakers.values() if is_satellite(e)]
+    if ha is None or not satellites:
+        return None
+    return lambda: any(ha.state(e) in AWAKE for e in satellites)
+
+
 def wav_bytes(pcm, rate: int) -> bytes:
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
@@ -82,6 +97,9 @@ class Announcer:
         self.rooms = rooms
         #: a room (edge device id) -> the speaker in that room
         self.room_speakers = dict(room_speakers or {})
+        #: ``(text) -> None``, told each announcement that was said somewhere:
+        #: the orchestrator's ``note_announced``, so "repeat that" can say it
+        self.on_said = None
 
     @property
     def can_speak(self) -> bool:
@@ -166,6 +184,11 @@ class Announcer:
             except Exception as exc:  # noqa: BLE001
                 log.warning("notify failed: %s", exc)
         log.info("attention: said %r on %s", text[:80], ", ".join(where) or "nothing")
+        if where and self.on_said is not None:
+            try:
+                self.on_said(text)
+            except Exception as exc:  # noqa: BLE001 — never a reason to fail the announcement
+                log.warning("could not note the announcement: %s", exc)
         return where
 
     async def _where_you_are(self, text: str, where: list[str]) -> None:
