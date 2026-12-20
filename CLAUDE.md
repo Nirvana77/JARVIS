@@ -522,6 +522,14 @@ attention loop's `[home] url` and `HA_TOKEN` (both brains have them) but not
 whole utterance), so "turn on the lights" never turns them off; neither word
 and it asks.
 
+### The music (`music`)
+
+"Turn off the music" / "resume the music" is a builtin like `lights`: it
+pauses every Home Assistant `media_player` that is playing music (Music
+Assistant's players, or media of type music; never a film on the TV), or
+plays every such one that is paused. Paused, not stopped, so the queue can
+be resumed. Stop or resume is read from the sentence.
+
 ### Adding a builtin skill
 
 A module in `jarvis/skills/builtin/` with a `MANIFEST = SkillManifest(...)`
