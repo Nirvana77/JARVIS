@@ -530,6 +530,17 @@ Assistant's players, or media of type music; never a film on the TV), or
 plays every such one that is paused. Paused, not stopped, so the queue can
 be resumed. Stop or resume is read from the sentence.
 
+### Playing music (`play`)
+
+"Play my Gameing playlist" plays through Home Assistant's Music Assistant:
+a playlist of the owner's library first, matched loosely (Whisper's
+"Gaming" finds "Gameing"), else Music Assistant's search (an artist,
+playlist or album of that name, else the best track with radio mode). It
+plays on the asking device's player in `[home] music_players` (keys are
+device ids or spoken room names: "in the bedroom"), on all of them for
+"everywhere", else on `[home] speaker`. Without Home Assistant it is a
+YouTube search in the browser, as it always was.
+
 ### Adding a builtin skill
 
 A module in `jarvis/skills/builtin/` with a `MANIFEST = SkillManifest(...)`

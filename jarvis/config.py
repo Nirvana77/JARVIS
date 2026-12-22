@@ -492,6 +492,9 @@ class HomeConfig:
     #: An announcement in that room plays there, then the edge listens; a
     #: room not named here is spoken to on its own edge.
     room_speakers: dict[str, str] = field(default_factory=dict)
+    #: the `play` skill: a device id or a room's spoken name ("bedroom") -> the
+    #: Music Assistant player there. Anything else plays on ``speaker``.
+    music_players: dict[str, str] = field(default_factory=dict)
     announce_volume: int = 60
     poll_s: float = 10.0
 
@@ -796,6 +799,7 @@ def _home_config(raw: dict) -> HomeConfig:
         media_players=tuple(str(m) for m in raw.get("media_players", d.media_players)),
         speaker=str(raw.get("speaker", d.speaker)),
         room_speakers=_room_speakers(raw.get("room_speakers", {})),
+        music_players=_room_speakers(raw.get("music_players", {})),
         announce_volume=min(100, max(1, int(raw.get("announce_volume", d.announce_volume)))),
         poll_s=max(1.0, float(raw.get("poll_s", d.poll_s))),
     )
