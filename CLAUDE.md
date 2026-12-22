@@ -521,6 +521,11 @@ attention loop's `[home] url` and `HA_TOKEN` (both brains have them) but not
 `[attention] enabled`. On or off is read from the sentence (the slot is the
 whole utterance), so "turn on the lights" never turns them off; neither word
 and it asks.
+A light named in the sentence ("bedroom" for Home Assistant's "Bed room") is
+the only one switched; a device's indicator (the Voice PE's `LED Ring`, which
+Home Assistant lists as a light) is never part of "all the lights"; and a
+question ("which lights are on?", "is the bedroom light on?") is answered
+from the states without switching anything.
 
 ### The music (`music`)
 
