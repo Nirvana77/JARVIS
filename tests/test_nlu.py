@@ -138,7 +138,11 @@ def test_lights_take_the_home_assistant_requests(trained_with_builtins):
     neighbour of it ("check the cluster", "what time is it") is not."""
     clf = trained_with_builtins
     for text in ("turn off all my home assistant lights", "turn off all the lights",
-                 "switch the lights off", "lights off", "turn on the lights"):
+                 "switch the lights off", "lights off", "turn on the lights",
+                 # 2026-12-21, said to the Voice PE
+                 "Turn on Master bedroom light.", "What lights is there?",
+                 "How many lights are there in my house?", "which lights are on",
+                 "is the bedroom light on"):
         label, conf = clf.predict(text)
         assert label == "lights", f"{text!r} -> {label} ({conf:.2f})"
     for text, other in {"check the kubernetes status": "cluster_status",
