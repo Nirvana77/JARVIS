@@ -156,6 +156,19 @@ _QUESTION = re.compile(
     r"do|does|did|can|could|will|would|should|have|has)\b|\?\s*$",
     re.IGNORECASE,
 )
+#: a yes and nothing more: "yes", "yes please", "go ahead, sir"
+_BARE_YES = re.compile(
+    r"(?:(?:yes|yeah|yep|sure|ok|okay|please|go|ahead|do|it|of|course|absolutely|"
+    r"definitely|indeed|right|sir|jarvis|hand|over|to|her|him|them)\b[\s,.!]*)+",
+    re.IGNORECASE)
+
+
+def _adds_to_yes(answer: str) -> bool:
+    """Whether the owner said more than yes: what to pass on with the job."""
+    answer = answer.strip()
+    return bool(answer) and not _BARE_YES.fullmatch(answer)
+
+
 #: two questions this alike (content words, Jaccard) are the same question
 _SAME_QUESTION = 0.6
 
@@ -191,6 +204,9 @@ class _Decision:
     #: M12: answered in words (Claude Code's questions), not yes/no; the
     #: future gets the text, "" when no answer came
     free: bool = False
+    #: the words of the clear answer ("Yes, and tell her to use Home
+    #: Assistant"): what the owner added goes with the job
+    words: str = ""
 
 
 #: The factory's numeric param types (``claude_client._CONTRACT``) in the
@@ -2697,15 +2713,19 @@ class Orchestrator:
         """`LearningJob`'s `notify` — never speaks directly."""
         self._queue_notice(text)
 
-    async def _decide(self, prompt: str) -> bool:
+    async def _decide(self, prompt: str, words: list[str] | None = None) -> bool:
         """`LearningJob`'s `decide` — queue a yes/no question and wait until a
-        safe point has asked it and got a clear answer."""
+        safe point has asked it and got a clear answer. ``words``, if given,
+        gets the answer as said."""
         decision = _Decision(
             prompt, asyncio.get_running_loop().create_future(), origin=_ORIGIN.get()
         )
         self._decisions.append(decision)
         try:
-            return await decision.future
+            answer = await decision.future
+            if words is not None:
+                words.append(decision.words)
+            return answer
         finally:
             if decision in self._decisions:
                 self._decisions.remove(decision)
@@ -2817,11 +2837,15 @@ class Orchestrator:
             offer = self._named_line(
                 "handover_offer", "I can't build '{what}' myself, sir. Shall I hand it to {name}?"
             ).replace("{what}", what)
-            if not await self._decide(offer):
+            words: list[str] = []
+            if not await self._decide(offer, words):
                 log.info("%s not handed to Claude Code: the owner did not say yes", request.name)
                 self._queue_notice(self._named_line("handover_declined", "Very well, sir. I'll leave it."))
                 return
-            await self._hand_over(request, reason, origin)
+            said = words[0] if words else ""
+            name = re.escape(self._helper_name())
+            adds = _adds_to_yes(re.sub(name, "", said, flags=re.IGNORECASE))
+            await self._hand_over(request, reason, origin, said=said if adds else "")
         finally:
             if self._handovers.get(key) is asyncio.current_task():
                 del self._handovers[key]
@@ -2861,7 +2885,8 @@ class Orchestrator:
         else:
             await self._speak(self._named_line("claude_idle", "{name} has nothing of mine to work on, sir."))
 
-    async def _hand_over(self, request: LearningRequest, reason: str, origin: str | None) -> None:
+    async def _hand_over(self, request: LearningRequest, reason: str, origin: str | None,
+                         said: str = "") -> None:
         """The owner said yes: start a Claude Code session for it through
         the bridge, and follow it in a task of its own (it may take hours, and
         must not hold up the learning queue). If the bridge will not, the
@@ -2876,6 +2901,9 @@ class Orchestrator:
             "device": origin,
             "name": self._helper_name(),
         }
+        if said:
+            # "Yes, and tell her to do it through Home Assistant" (2026-12-22)
+            body["said"] = said
         try:
             job = await asyncio.to_thread(self.handover.start, body)
         except _handover.HandoverUnavailable as exc:
@@ -3001,10 +3029,17 @@ class Orchestrator:
             if decision.free:
                 await self._ask_in_words(decision, unprompted)
                 continue
+            heard: list[str] = []
+
+            async def ask(prompt: str) -> str:
+                heard.append(await self._ask(prompt))
+                return heard[-1]
             try:
-                answer = await ask_yes_no_or_none(self._ask, decision.prompt)
+                answer = await ask_yes_no_or_none(ask, decision.prompt)
             except _Cancelled:
                 answer = None
+            if answer is not None and heard:
+                decision.words = heard[-1].strip()
             self.state = "idle"
             if answer is None and unprompted:
                 continue

@@ -9,7 +9,7 @@ owner's spoken answers back. The session merges into develop and pushes
 itself when its tests are green (the owner's decision, 2026-12-15).
 
     brain, "Authorization: Bearer $JARVIS_BRIDGE_TOKEN":
-      POST /jobs                    {what, heard, examples, reason, device} -> 201 job
+      POST /jobs                    {what, heard, examples, reason, said, device} -> 201 job
       GET  /jobs                    -> {"jobs": [open jobs]}
       GET  /jobs/<id>/events?after=N&wait=S  -> {"events": [...]}  (long poll)
       POST /jobs/<id>/answer        {qid, text}
@@ -100,7 +100,7 @@ def brief(job: dict, repo: Path, note: str = "") -> str:
     return f"""You are working for JARVIS's owner. They asked JARVIS, by voice, to learn to: {job['what']}
 They said: "{job['heard']}". Other ways they would ask for it: {examples}.
 JARVIS's own skill factory could not build it. It said: {job['reason']}
-
+{_said(job)}
 Make JARVIS able to do it, in this repository, the way the owner would at the keyboard: a builtin skill, a config key, whatever it takes. CLAUDE.md applies in full: tests first, then the code, the full suite (`python -m pytest`), a dry-run that converses with JARVIS (`python -m jarvis text`), thread counts, and commit as the owner (check `git log -1 --format='%an <%ae>'`). You are in the git worktree {job['worktree']}, on branch {branch}, made from develop. data/ here is a copy: write to it freely. The main checkout is {repo}: do not change it.
 
 The owner is not at a screen. Talk to them only through JARVIS, who speaks in the room they asked from and passes back what they say:
@@ -114,6 +114,16 @@ When the full suite is green and the dry-run works, merge it yourself; the owner
   git fetch origin && git checkout -B land-{branch} origin/develop && git merge --no-ff {branch} -m "Merge branch '{branch}': <summary>" && git push origin HEAD:develop
 The push deploys the pod. Push to develop only, and never force-push: if the push is refused, fetch and merge again. A change to the cluster's config (the k8s repo, Jarvis/prod/ only) is allowed too: commit and push it there, then apply it. Then say done.
 """ + _called(job) + (f"\n{note.strip()}\n" if note.strip() else "")
+
+
+def _said(job: dict) -> str:
+    """What the owner added when they agreed to hand it over (speech, so it
+    may be misheard): "Yes, and tell her to do it through Home Assistant"."""
+    said = str(job.get("said") or "").strip()
+    if not said:
+        return ""
+    return (f'When JARVIS offered to hand it to you, they agreed and said: "{said}" '
+            f"(transcribed speech, so a word may be misheard). Take it as how they want it done.\n")
 
 
 def _called(job: dict) -> str:
@@ -212,6 +222,7 @@ class Bridge:
                 "heard": str(request.get("heard", what)),
                 "examples": [str(e) for e in request.get("examples", [])][:8],
                 "reason": str(request.get("reason", "")),
+                "said": str(request.get("said") or "")[:500],
                 "device": request.get("device"),
                 "name": str(request.get("name") or "Claude Code").strip()[:40] or "Claude Code",
                 "branch": branch,
