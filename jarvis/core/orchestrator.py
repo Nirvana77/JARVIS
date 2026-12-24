@@ -277,6 +277,9 @@ _ASKED_TO_LEARN = re.compile(
 _POLITE_TAIL = re.compile(r"(?:[,\s]+(?:please|for\s+me|by\s+yourself|for\s+yourself))+\s*$", re.IGNORECASE)
 #: a request to learn whose words already are a skill: confident, and close to
 #: something it was trained on ("check my calendar" was recall at 0.67, 0.42)
+#: the reason a job asked for by name gives the bridge: the factory never tried
+ASKED_DIRECTLY = "Nothing: the owner asked for you by name, so JARVIS's factory did not try."
+
 _KNOWN_CONFIDENCE = 0.7
 _KNOWN_SIMILARITY = 0.75
 
@@ -320,6 +323,39 @@ def _progress_asked(text: str, name: str) -> bool:
     body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
     return any(re.fullmatch(form.format(who=who) + r"(?:\s+(?:now|so\s+far|today|then|yet))?", body, re.IGNORECASE)
                for form in _PROGRESS_FORMS)
+
+
+#: "Send Edith a task to learn how to restart or shut down or wake up my PC
+#: using the Home Assistant." (2026-12-24, the Voice PE): went to the
+#: reasoner, which offered to learn the cluster status. Asked for by name,
+#: the task goes to Claude Code at once: no factory, no "Shall I?".
+_TASK_FORMS = (
+    r"(?:send|give)\s+{who}\s+(?:a|the|this|that|one)\s+(?:task|job)\s+(?:of\s+|to\s+)?(?P<task>.+)",
+    r"(?:ask|tell|get)\s+{who}\s+to\s+(?P<task>.+)",
+    r"(?:have|let|get)\s+{who}\s+(?P<task>(?:learn|figure\s+out|work\s+out|find\s+out|build|make)\s+.+)",
+    r"{who}\s*[,:]?\s+(?P<task>(?:learn|figure\s+out|work\s+out|find\s+out)\s+.+)",
+    r"(?:hand|pass|give|send)\s+(?:it|this|that)\s+(?:over\s+)?to\s+{who}\s*[,:]\s*(?P<task>.+)",
+)
+_TASK_LEAD = re.compile(
+    r"^(?:(?:learn|figure\s+out|work\s+out|find\s+out)\s+(?:how\s+)?to|how\s+to|to)\s+", re.IGNORECASE)
+
+
+def _task_asked(text: str, name: str) -> str | None:
+    """What the owner asks Claude Code ("Edith") by name to learn or do:
+    "Ask Edith to learn how to turn off my PC" -> "turn off my PC"."""
+    if _cancel_asked(text, name) or _progress_asked(text, name):
+        return None
+    names = {n for n in (name.strip(), "Claude Code", "Claude") if n}
+    who = "(?:" + "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in sorted(names, key=len, reverse=True)) + ")"
+    body = text.strip().rstrip(".!?").strip()
+    body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
+    body = re.sub(r"^(?:please\s+)|(?:,?\s+please)$", "", body, flags=re.IGNORECASE)
+    for form in _TASK_FORMS:
+        m = re.fullmatch(form.format(who=who), body, re.IGNORECASE)
+        if m:
+            task = _TASK_LEAD.sub("", m.group("task").strip()).strip().rstrip(",").strip()
+            return task if len(task.split()) >= 2 else None
+    return None
 
 
 #: "Repeat that." (2026-12-19, on the Voice PE after an announcement): went
@@ -1084,6 +1120,9 @@ class Orchestrator:
         if not self.standby and _progress_asked(text, self._helper_name()):
             await self._claude_progress(text)
             return
+        if not self.standby and (task := _task_asked(text, self._helper_name())) is not None:
+            await self._task_for_helper(text, task)
+            return
         if not self.standby and (what := _learn_asked(text)) is not None:
             # taken at its word: whatever the classifier guessed, no reasoner
             await self._asked_to_learn(text, what)
@@ -1563,6 +1602,19 @@ class Orchestrator:
         for earlier in self.learning.state.requests_today():
             if await self._same_request(text, description, earlier):
                 self._note(outcome="declined", skill=earlier["name"])
+                if earlier["status"] == "cannot" and self.handover is not None:
+                    # the factory could not; the owner may want Edith after all
+                    # (2026-12-24: "I could not learn that earlier today")
+                    again = LearningRequest(
+                        versioning="new", name=earlier["name"],
+                        spec=SkillSpec(name=earlier["name"], description=earlier["description"],
+                                       examples=[_as_used(text), earlier["description"]]),
+                        autonomous=True, utterance=text,
+                    )
+                    await self._speak(self.persona.line(
+                        "learn_cannot_earlier", "I couldn't build that myself earlier, sir."))
+                    self._offer_handover(again, earlier.get("reason", ""), self._listening_device())
+                    return
                 key = {"building": "already_learning", "failed": "learn_failed_today"}.get(
                     earlier["status"], "unknown"
                 )
@@ -2499,6 +2551,11 @@ class Orchestrator:
             else:
                 log.info("%s job not accepted: %s", name, outcome.reason)
                 self._autonomous_done(request, False)
+                if outcome.cannot is not None and request.autonomous and request.versioning == "new":
+                    try:
+                        self.learning.state.set_request_status(request.name, "cannot", reason=outcome.cannot)
+                    except OSError as exc:
+                        log.error("could not record why %s was not built: %s", request.name, exc)
                 if outcome.cannot is not None and self.handover is not None:
                     self._offer_handover(request, outcome.cannot, origin)
         except asyncio.CancelledError:
@@ -2764,7 +2821,9 @@ class Orchestrator:
 
     def _helper_name(self) -> str:
         """What JARVIS calls Claude Code: ``[claude_code] name``, e.g. "Edith"."""
-        return str(getattr(self.handover, "name", "") or "").strip() or "Claude Code"
+        named = getattr(self.handover, "name", "") or getattr(
+            getattr(self.config, "claude_code", None), "name", "")
+        return str(named or "").strip() or "Claude Code"
 
     async def _claude_progress(self, text: str) -> None:
         """"How is Edith getting on?": what the bridge knows of the running
@@ -2819,6 +2878,33 @@ class Orchestrator:
         line = self._named_line(key, default)
         return line.replace("{text}", text) if "{text}" in line else f"{line} {text}".strip()
 
+    async def _task_for_helper(self, text: str, task: str) -> None:
+        """"Send Edith a task to …": asked for by name, so handed over at once,
+        in a task of its own (the bridge takes a while to start a session)."""
+        self._note_path("handover")
+        if self.handover is None:
+            await self._speak(self._named_line("claude_unplugged", "{name} is not connected to me, sir."))
+            return
+        name = self._new_skill_name(task)
+        request = LearningRequest(
+            versioning="new", name=name,
+            spec=SkillSpec(name=name, description=task, examples=[task]),
+            utterance=text,
+        )
+        log.info("asked to hand %r to Claude Code: %s", task, name)
+        await self._speak(self._named_line("handing_over", "Very well, sir. I'll hand it to {name}."))
+        key = f"ask:{name}"
+        origin = self._listening_device()
+
+        async def go() -> None:
+            _ORIGIN.set(origin)
+            try:
+                await self._hand_over(request, ASKED_DIRECTLY, origin, line="handed_over_asked")
+            finally:
+                if self._handovers.get(key) is asyncio.current_task():
+                    del self._handovers[key]
+        self._handovers[key] = asyncio.ensure_future(go())
+
     def _offer_handover(self, request: LearningRequest, reason: str, origin: str | None) -> None:
         """The factory said CANNOT: ask the owner before anything goes to
         Claude Code (2026-12-18: a build JARVIS started by itself, from a
@@ -2854,7 +2940,7 @@ class Orchestrator:
         """"Cancel Edith": withdraw an offer not yet answered, and stop the
         session the bridge is running."""
         stopped = False
-        offers = [t for k, t in self._handovers.items() if k.startswith("offer:")]
+        offers = [t for k, t in self._handovers.items() if k.startswith(("offer:", "ask:"))]
         for task in offers:
             task.cancel()
         if offers:
@@ -2886,7 +2972,7 @@ class Orchestrator:
             await self._speak(self._named_line("claude_idle", "{name} has nothing of mine to work on, sir."))
 
     async def _hand_over(self, request: LearningRequest, reason: str, origin: str | None,
-                         said: str = "") -> None:
+                         said: str = "", line: str = "handed_over") -> None:
         """The owner said yes: start a Claude Code session for it through
         the bridge, and follow it in a task of its own (it may take hours, and
         must not hold up the learning queue). If the bridge will not, the
@@ -2904,6 +2990,8 @@ class Orchestrator:
         if said:
             # "Yes, and tell her to do it through Home Assistant" (2026-12-22)
             body["said"] = said
+        if reason == ASKED_DIRECTLY:
+            body["direct"] = True
         try:
             job = await asyncio.to_thread(self.handover.start, body)
         except _handover.HandoverUnavailable as exc:
@@ -2912,11 +3000,21 @@ class Orchestrator:
             return
         log.info("handed %s to Claude Code: job %s, branch %s", request.name, job["id"], job.get("branch"))
         self.handover_state.set(job["id"], after=0, device=origin)
-        self._queue_notice(self._named_line(
-            "handed_over",
-            "That one is beyond my workshop, sir, so I've handed it to {name}. "
-            "I'll pass on anything it asks.",
-        ))
+        if request.autonomous:
+            # asked for again today: "I'm already learning that", not another offer
+            try:
+                self.learning.state.set_request_status(request.name, "building")
+            except OSError as exc:
+                log.error("could not record the hand-over of %s: %s", request.name, exc)
+        if line == "handed_over_asked":
+            self._queue_notice(self._named_line(
+                line, "{name} has it, sir. I'll pass on anything {name} asks."))
+        else:
+            self._queue_notice(self._named_line(
+                "handed_over",
+                "That one is beyond my workshop, sir, so I've handed it to {name}. "
+                "I'll pass on anything it asks.",
+            ))
         self._follow_handover(job["id"], 0, origin)
 
     def _follow_handover(self, job_id: str, after: int, origin: str | None) -> None:

@@ -147,11 +147,13 @@ class LearningState:
 
         self._update(change)
 
-    def set_request_status(self, name: str, status: str) -> None:
+    def set_request_status(self, name: str, status: str, **extra: str) -> None:
+        """``extra``: what else to keep with it (``reason`` for a ``cannot``)."""
         def change(data):
             for r in reversed(data["requests"]):
                 if r["name"] == name:
                     r["status"] = status
+                    r.update(extra)
                     return
 
         self._update(change)

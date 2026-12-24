@@ -482,7 +482,11 @@ Rules worth knowing before changing things:
   of its own, **but only after the owner says yes** to "Shall I hand it to
   Edith?" (a background question; no answer is no; "hand it to her" is a yes, and
 whatever else is said with the yes — "and tell her to do it through Home
-Assistant" — goes to the session with the job), and "cancel Edith" stops
+Assistant" — goes to the session with the job). Asked for by name ("send Edith a task
+to …", "ask Edith to learn how to …": `_task_asked`), a task goes to her at
+once, with no factory and no question; and a request the factory said
+CANNOT to earlier the same day is offered to her again rather than refused
+(status `cannot` in the learning state). "Cancel Edith" stops
   it (`_cancel_asked`, the bridge's `POST /jobs/<id>/cancel`). Both since
   2026-12-18, when a build JARVIS started itself from a mishearing went
   straight to Edith. The session asks the owner through JARVIS (`owner.py ask`,
