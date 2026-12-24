@@ -9,7 +9,7 @@ import pytest
 from jarvis.core.context import Context
 from jarvis.skills.builtin import (
     alert_status, clock, cluster_status, explain_that, force_update_watch, lights, music, note,
-    open_app, play, quiet_time, recall, remember, search, security_news, silence_that, update_watch,
+    open_app, pc, play, quiet_time, recall, remember, search, security_news, silence_that, update_watch,
     watch_power,
 )
 from jarvis.skills.contract import PERMISSIONS, SkillManifest, SkillNotFound
@@ -23,6 +23,7 @@ BUILTINS = {
     "music": music,
     "search": search,
     "open_app": open_app,
+    "pc": pc,
     "play": play,
     "note": note,
     "recall": recall,
@@ -53,7 +54,7 @@ def test_registry_discovers_the_builtins(config, tmp_path):
     reg = Registry.discover(replace(config, data_dir=tmp_path), packages=(BUILTIN_PACKAGE,))
     assert reg.names() == [
         "alert_status", "clock", "cluster_status", "explain_that", "force_update_watch", "lights",
-        "music", "note", "open_app", "play", "quiet_time", "recall", "remember", "search", "security_news",
+        "music", "note", "open_app", "pc", "play", "quiet_time", "recall", "remember", "search", "security_news",
         "silence_that", "update_watch", "watch_power",
     ]
 

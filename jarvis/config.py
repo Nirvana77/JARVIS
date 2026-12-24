@@ -495,6 +495,9 @@ class HomeConfig:
     #: the `play` skill: a device id or a room's spoken name ("bedroom") -> the
     #: Music Assistant player there. Anything else plays on ``speaker``.
     music_players: dict[str, str] = field(default_factory=dict)
+    #: the `pc` skill: the switch that is the desktop PC (on = Wake-on-LAN, off =
+    #: its shutdown command); "" = the switch whose name says PC or computer
+    pc: str = ""
     announce_volume: int = 60
     poll_s: float = 10.0
 
@@ -800,6 +803,7 @@ def _home_config(raw: dict) -> HomeConfig:
         speaker=str(raw.get("speaker", d.speaker)),
         room_speakers=_room_speakers(raw.get("room_speakers", {})),
         music_players=_room_speakers(raw.get("music_players", {})),
+        pc=str(raw.get("pc", d.pc)),
         announce_volume=min(100, max(1, int(raw.get("announce_volume", d.announce_volume)))),
         poll_s=max(1.0, float(raw.get("poll_s", d.poll_s))),
     )
