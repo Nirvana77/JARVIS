@@ -148,6 +148,8 @@ class TextConnection(EdgeConnection):
         self.late = late
         #: the orchestrator just went to standby: its next line is the standby line
         self._standby_next = False
+        #: when it was last asked a question (a line ending in "?"), monotonic
+        self.asked_at: float | None = None
 
     async def send(self, msg: dict) -> bool:
         kind = msg.get("type")
@@ -159,6 +161,9 @@ class TextConnection(EdgeConnection):
             if not line:
                 return True
             standby, self._standby_next = self._standby_next, False
+            if not standby:
+                # a statement after the question: that question is over
+                self.asked_at = time.monotonic() if line.endswith("?") else None
             if self.lines is not None:
                 self.lines.append(line)
             elif standby:
@@ -336,6 +341,12 @@ HOLDING = "I'm working on it, sir."
 BUSY = "One moment, sir. I'm in the middle of a conversation in another room."
 #: M10 part D: late lines this close together are said as one announcement
 LATE_GATHER_S = 0.4
+#: A text room (the Voice PE) asked a question has this long to answer it,
+#: not the follow-up window's 10 s: the question is spoken there first (late,
+#: as an announcement, if the /converse answer had gone back), and the answer
+#: goes through Home Assistant's own speech-to-text. 2026-12-22: "Yes, hand it
+#: to Edith" came after the window and was taken as a new request.
+TEXT_ANSWER_S = 40.0
 
 
 def _words(text: str) -> str:
@@ -707,7 +718,13 @@ class RemoteLink:
         an utterance, and silence when the window lapsed.
         """
         started = time.monotonic()
-        deadline = started + max(0.0, float(grace))
+        grace = max(0.0, float(grace))
+        connection = self._connection
+        if isinstance(connection, TextConnection) and connection.asked_at is not None \
+                and started - connection.asked_at < TEXT_ANSWER_S:
+            # asked a question: it has until TEXT_ANSWER_S after the asking
+            grace = max(grace, connection.asked_at + TEXT_ANSWER_S - started)
+        deadline = started + grace
         ceiling = deadline + self.inflight_max_s
         self._idle += 1
         self._waiting = True
@@ -735,6 +752,8 @@ class RemoteLink:
     def transcribe(self, audio, cancel=None) -> str:
         """Already transcribed, out on the GPU box, before the gate saw it."""
         text, self._pending = self._pending, None
+        if text and isinstance(self._connection, TextConnection):
+            self._connection.asked_at = None  # answered
         if text:
             self._idle_at_take = self._idle
             self._took_device = self._device_id

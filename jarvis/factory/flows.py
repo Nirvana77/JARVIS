@@ -52,6 +52,9 @@ _DROP = {"discard", "discard it", "throw it away", "scrap it", "bin it", "get ri
          "forget it", "forget that", "delete it", "remove it", "drop it"}
 _ASKS_TO_KEEP = re.compile(r"\bkeep\b", re.IGNORECASE)
 _ASKS_TO_DROP = re.compile(r"\b(forget|remove|delete|discard|erase)\b", re.IGNORECASE)
+#: "Shall I hand it to Edith?" -> "Hand it to her." (the Voice PE, 2026-12-22)
+_HAND = re.compile(r" (?:hand it|hand that|hand it over|give it to|pass it to|send it to) ")
+_ASKS_TO_HAND = re.compile(r"\bhand it\b", re.IGNORECASE)
 
 
 Versioning = Literal["new", "edit", "revert", "remove"]
@@ -122,13 +125,20 @@ async def ask_yes_no_or_none(ask: Ask, prompt: str) -> bool | None:
     clear no is ``None`` — M2.5's background questions land while the user
     may be thinking about something else, so silence or an unrelated reply
     must not count as "no". Whole-word matching, so "know"/"now" aren't "no"."""
-    words = _words(await ask(prompt))
+    return parse_yes_no(await ask(prompt), prompt)
+
+
+def parse_yes_no(reply: str, prompt: str) -> bool | None:
+    """:func:`ask_yes_no_or_none`'s reading of ``reply`` to ``prompt``."""
+    words = _words(reply)
     keep = any(f" {w} " in words for w in _KEEP - {"keep", "save"}) or words.strip() in {"keep", "save"}
     drop = any(f" {w} " in words for w in _DROP)
     if _ASKS_TO_DROP.search(prompt):
         yes, no = drop, keep
     elif _ASKS_TO_KEEP.search(prompt):
         yes, no = keep, drop
+    elif _ASKS_TO_HAND.search(prompt):
+        yes, no = bool(_HAND.search(words)), False
     else:
         yes = no = False
     if no or any(f" {w} " in words for w in _NO_WORDS):
