@@ -163,6 +163,22 @@ def test_music_takes_the_music_requests_and_not_the_lights(trained_with_builtins
     assert clf.predict("play never gonna give you up")[0] == "play"
 
 
+def test_pc_takes_the_pc_requests_and_not_the_lights_or_music(trained_with_builtins):
+    """2026-12-24: "turn off my PC and turn it back on or restart it using the
+    home assistant" is the `pc` builtin; the lights and the music stay theirs,
+    since a `pc` "off" shuts the desktop down."""
+    clf = trained_with_builtins
+    for text in ("turn off my PC and turn it back on or restart it using the home assistant",
+                 "turn off my pc", "restart my pc", "reboot my computer", "turn on my pc",
+                 "shut down my computer", "wake up my pc", "is my pc on"):
+        label, conf = clf.predict(text)
+        assert label == "pc", f"{text!r} -> {label} ({conf:.2f})"
+    for text in ("turn off the lights", "turn off all my home assistant lights", "lights on"):
+        assert clf.predict(text)[0] == "lights", text
+    for text in ("turn off the music", "resume the music"):
+        assert clf.predict(text)[0] == "music", text
+
+
 def test_play_takes_what_was_said_on_the_voice_pe(trained_with_builtins):
     """2026-12-20: both reached `play`, whose browser played nothing. They
     still must, now that it plays through Music Assistant; and resuming the

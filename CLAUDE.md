@@ -541,6 +541,16 @@ Assistant's players, or media of type music; never a film on the TV), or
 plays every such one that is paused. Paused, not stopped, so the queue can
 be resumed. Stop or resume is read from the sentence.
 
+### The desktop PC (`pc`)
+
+"Turn off my PC" / "turn on my PC" / "restart my PC" / "is my PC on?" is a
+builtin like `lights`: it switches Home Assistant's `switch.desktop_pc`
+(`[home] pc`, else the switch whose name says PC, computer or desktop; on is
+Wake-on-LAN, off its shutdown command). A restart runs the Home Assistant
+script `script.restart_<switch>` (off, wait until it is down, 30 s, on), which
+the skill writes through HA's config API the first time, so the turn never
+waits for the reboot. It switches nothing unless the sentence names the PC.
+
 ### Playing music (`play`)
 
 "Play my Gameing playlist" plays through Home Assistant's Music Assistant:
