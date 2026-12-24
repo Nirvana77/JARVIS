@@ -309,3 +309,20 @@ def test_deferring_leaves_no_thread_behind(tmp_path, monkeypatch):
     run(scenario())
     leaked = [t for t in set(threading.enumerate()) - before if t.is_alive()]
     assert leaked == [], leaked
+
+
+def test_a_notice_said_after_the_answer_is_the_one_repeated(rig):
+    """2026-12-24, the Voice PE: "A word from Edith, sir: …" came after "Very
+    well, sir. I'll hand it to Edith.", and "Can you repeat that?" said the
+    hand-over line again, as if it were handing it over a second time."""
+    o = setup(rig)
+    word = "A word from Edith, sir: I found your Desktop PC switch."
+
+    async def go():
+        await o._turn("search", "search black holes", 0.9)
+        o._queue_notice(word)
+        await o._safe_point()
+        assert _said(rig)[-1] == word
+        await o._turn("remember", "Can you repeat that?", 0.4)
+    asyncio.run(go())
+    assert _said(rig)[-1] == word
