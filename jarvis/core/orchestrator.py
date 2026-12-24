@@ -3105,6 +3105,9 @@ class Orchestrator:
                 return
             self._notices.remove(entry)
             await self._speak(entry[0])
+            # what "repeat that" says next in that room (2026-12-24: Edith's
+            # word was said here, and the hand-over line before it repeated)
+            self._last_said[entry[1] or self._device()] = (self._next_said(), entry[0])
 
     async def _safe_point(self, unprompted: bool = False) -> None:
         """No turn in flight and the user is present (between turns, or just
