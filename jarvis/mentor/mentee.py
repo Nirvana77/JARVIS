@@ -87,6 +87,8 @@ class Mentee:
         descriptions: dict[str, str] | None = None,
         from_use: set[str] | None = None,
         nearest: Callable[[str, list[str]], tuple[float, str]] | None = None,
+        caught: Callable[[str], str | None] | None = None,
+        staged: list[Lesson] = (),
     ) -> None:
         self.classifier = classifier
         self.corpus = list(corpus)
@@ -99,6 +101,10 @@ class Mentee:
         self._base = None
         #: (text, examples) -> (cosine, the nearest example); None: not checked
         self._nearest = nearest
+        #: text -> what catches it before the classifier ("repeat", ...), or None
+        self._caught = caught or (lambda _t: None)
+        #: lessons accepted before: part of every candidate, so lessons build up
+        self.staged = list(staged)
         #: probes that are past turns (may have been mistakes), not examples
         self.from_use: set[str] = set(from_use or ())
 
@@ -109,6 +115,23 @@ class Mentee:
         return {"text": text, "label": p.label, "confidence": round(float(p.confidence), 3),
                 "similarity": round(float(p.similarity), 3),
                 "ranked": [[l, round(float(c), 3)] for l, c in p.ranking[:3]]}
+
+    def caught(self, text: str) -> str | None:
+        """What takes the sentence before the classifier sees it, if anything."""
+        return self._caught(text)
+
+    def taught(self):
+        """The classifier with the staged lessons in it; None without any."""
+        return self.baseline() if self.staged else None
+
+    def answer(self, text: str) -> dict:
+        """Everything about how he takes ``text``: caught first, the live
+        model, and with the staged lessons."""
+        out = {"caught": self.caught(text), "now": self.classify(text)}
+        taught = self.taught()
+        if taught is not None:
+            out["taught"] = self.classify(text, taught)
+        return out
 
     def skills(self) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -122,7 +145,7 @@ class Mentee:
     # -- learning -----------------------------------------------------------------
 
     def _candidate(self, lessons: list[Lesson]):
-        extra = [Example(text=l.text, label=l.skill, source="mentor") for l in lessons]
+        extra = [Example(text=l.text, label=l.skill, source="mentor") for l in [*self.staged, *lessons]]
         if self._make is not None:
             return self._make(self.corpus + extra)
         with tempfile.TemporaryDirectory(prefix="jarvis-mentor-") as tmp:
@@ -145,8 +168,27 @@ class Mentee:
         return (f"Understood: {text!r} is {skill}, not what I did then." if skill and skill != "none"
                 else f"Understood: {text!r} was my mistake; I no longer protect it.")
 
+    def suspects(self, sources=("learned",)) -> list[tuple[str, str, float, str]]:
+        """Examples (by default the phrasings learned from use) that look like
+        nothing else of their skill: (text, label, cosine, nearest other).
+        Session 2: Edith found "What's on the news?" under recall by hand."""
+        if self._nearest is None:
+            return []
+        out = []
+        for e in self.corpus:
+            if e.source not in sources:
+                continue
+            others = [x.text for x in self.corpus if x.label == e.label and x.text != e.text]
+            if not others:
+                continue
+            sim, near = self._nearest(e.text, others)
+            if sim < ALIKE:
+                out.append((e.text, e.label, sim, near))
+        return sorted(out, key=lambda x: x[2])
+
     def baseline(self):
-        """The corpus retrained as it is, without any lesson (once)."""
+        """The corpus retrained with the lessons staged so far and none of
+        the ones being tried (once): what he would know without them."""
         if self._base is None:
             self._base = self._candidate([])
         return self._base
@@ -171,15 +213,28 @@ class Mentee:
         if len(lessons) > MAX_LESSONS:
             raise ValueError(f"at most {MAX_LESSONS} lessons at a time")
         labels = set(self.skills())
-        known = {_norm(e.text) for e in self.corpus}
+        known = {_norm(e.text): e.label for e in self.corpus}
+        known.update({_norm(l.text): l.skill for l in self.staged})
         verdicts: dict[int, Verdict] = {}
         tryable: list[tuple[int, Lesson]] = []
         for i, lesson in enumerate(lessons):
             before = self.classifier.predict(lesson.text)
-            if lesson.skill not in labels:
+            if self.caught(lesson.text):
+                verdicts[i] = Verdict(lesson, False,
+                                      f"That never reaches my classifier: {self.caught(lesson.text)} "
+                                      "takes it first.", before)
+            elif lesson.skill not in labels:
                 verdicts[i] = Verdict(lesson, False, f"I have no skill called {lesson.skill!r}.", before)
+            elif _norm(lesson.text) in known and known[_norm(lesson.text)] != lesson.skill:
+                # session 2: a learned phrasing under the wrong skill read as "known already"
+                verdicts[i] = Verdict(
+                    lesson, False,
+                    f"That is one of my examples already, but of {known[_norm(lesson.text)]}, not "
+                    f"{lesson.skill}. If that example is wrong, it has to be removed: tell the owner.",
+                    before)
             elif _norm(lesson.text) in known:
-                verdicts[i] = Verdict(lesson, False, "That is one of my examples already.", before)
+                verdicts[i] = Verdict(lesson, False, f"That is one of my {lesson.skill} examples already.",
+                                      before)
             elif before[0] == lesson.skill and before[1] >= SURE:
                 verdicts[i] = Verdict(lesson, False,
                                       f"I already understand that as {lesson.skill} ({before[1]:.2f}).", before)

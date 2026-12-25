@@ -133,7 +133,7 @@ def test_unknown_skill_known_example_and_understood_are_refused_without_training
     vs = m.try_lessons([Lesson("x y", "nope"), Lesson("Turn off my PC.", "pc"), Lesson("what time is it?", "clock")])
     assert [v.accepted for v in vs] == [False, False, False]
     assert "no skill called 'nope'" in vs[0].reason
-    assert "one of my examples already" in vs[1].reason
+    assert "examples already" in vs[1].reason
     assert m.trained == []
 
 
@@ -323,3 +323,95 @@ def test_a_lesson_nothing_like_its_skill_is_refused():
     v, = m.try_lessons([Lesson("what is 9 plus 10", "clock")])
     assert not v.accepted and "nothing like what clock does" in v.reason and "tell the owner" in v.reason
     assert m.trained == []
+
+
+# -- the second round (after the first trial) ------------------------------------------
+
+def test_a_sentence_caught_before_the_classifier_is_said_so_and_not_taught():
+    m = fake_mentee({"repeat that": ("silence_that", 0.6)})
+    m._caught = lambda t: "the repeat check" if "repeat" in t.lower() else None
+    assert m.answer("Repeat that.")["caught"] == "the repeat check"
+    v, = m.try_lessons([Lesson("repeat that", "pc")])
+    assert not v.accepted and "never reaches my classifier" in v.reason
+    assert m.trained == []
+
+
+def test_staged_lessons_are_part_of_every_candidate_and_of_what_is_known():
+    m = fake_mentee({"shut the computer down": ("pc", 0.8), "power off the box": ("pc", 0.7)})
+    m.staged = [Lesson("shut the computer down", "pc")]
+    vs = m.try_lessons([Lesson("Shut the computer down", "pc"), Lesson("power off the box", "pc")])
+    assert "examples already" in vs[0].reason
+    assert vs[1].accepted
+    assert all("shut the computer down" in t for t in m.trained)
+
+
+def test_ask_answers_now_and_with_the_staged_lessons():
+    m = fake_mentee({"shut the computer down": ("pc", 0.8)})
+    assert "taught" not in m.answer("shut the computer down")
+    m.staged = [Lesson("shut the computer down", "pc")]
+    got = m.answer("shut the computer down")
+    assert got["now"]["label"] == "shutdown" and got["taught"]["label"] == "pc"
+
+
+def test_cli_ask_and_digest_say_how_it_is_today(tmp_config):
+    interactions = tmp_config.interactions_dir / "voice-pe"
+    interactions.mkdir(parents=True)
+    (interactions / "2026-12-24.jsonl").write_text("\n".join(json.dumps(r) for r in (
+        rec("Repeat that.", path="answer", label="remember", conf=0.4, days_ago=1),
+        rec("shut the computer down", path="unknown", label="unknown", conf=0.2, days_ago=1),
+    )) + "\n")
+    m = fake_mentee({"shut the computer down": ("pc", 0.8)})
+    m._caught = lambda t: "the repeat check" if "repeat" in t.lower() else None
+    m.staged = [Lesson("shut the computer down", "pc")]
+    _, digest = _run(tmp_config, "digest", mentee=m)
+    assert "now: caught by the repeat check" in digest
+    assert "now: shutdown 0.50, with staged lessons: pc 0.80" in digest
+    _, asked = _run(tmp_config, "ask", "Repeat that.", mentee=m)
+    assert "never reaches my classifier" in asked
+    _, asked = _run(tmp_config, "ask", "shut the computer down", mentee=m)
+    assert "With the 1 lesson(s) staged so far: pc (0.80)" in asked
+
+
+def test_the_real_catchers(config):
+    caught = cli.catcher(dataclasses.replace(
+        config, claude_code=dataclasses.replace(config.claude_code, name="Edith")))
+    assert caught("Repeat that.") == "the repeat check"
+    assert caught("Cancel Edith.") == "the cancel-Edith check"
+    assert caught("How is Edith getting on?") == "the how-is-Edith-doing check"
+    assert caught("Tell Edith to use the button") == "the talk-to-Edith check"
+    assert caught("learn how to juggle") == "the learn-how-to check"
+    assert caught("turn off my pc") is None
+
+
+def test_an_example_of_another_skill_is_named_as_such():
+    m = fake_mentee({})
+    v, = m.try_lessons([Lesson("flip a coin", "pc")])
+    assert not v.accepted and "but of flip_a_coin, not pc" in v.reason and "tell the owner" in v.reason
+    v, = m.try_lessons([Lesson("flip a coin", "flip_a_coin")])
+    assert "one of my flip_a_coin examples already" in v.reason
+
+
+def test_he_finds_his_own_odd_learned_phrasings():
+    corpus = [Example("what do my notes say", "recall", "skill"), Example("where did i park", "recall", "skill"),
+              Example("what's on the news?", "recall", "learned"), Example("what did i note", "recall", "learned")]
+    m = Mentee(FakeClf({}), corpus, [], make=lambda ex: FakeClf({}),
+               nearest=lambda t, ex: (0.2, ex[0]) if "news" in t else (0.8, ex[0]))
+    assert m.suspects() == [("what's on the news?", "recall", 0.2, "what do my notes say")]
+    d = build_digest([], now=NOW)
+    d.suspects = m.suspects()
+    assert "look like nothing else of their skill" in d.as_text()
+    assert any("Was that a mistake?" in q for q in d.questions())
+
+
+def test_the_report_for_the_owner(tmp_config):
+    m = fake_mentee({"shut the computer down": ("pc", 0.8)})
+    _run(tmp_config, "start")
+    _run(tmp_config, "teach", "shut the computer down => pc", mentee=m)
+    _run(tmp_config, "dispute", "Start the music. => clock", mentee=m, why="open_app was wrong")
+    _run(tmp_config, "tell", "recall has polluted phrasings")
+    _run(tmp_config, "remember", "dispute first, then teach")
+    _, text = _run(tmp_config, "report")
+    for must in ("1 session(s), 1 lesson(s) staged, 1 past turn(s) disputed", "'shut the computer down' => pc",
+                 "'Start the music.' is clock (open_app was wrong)", "recall has polluted phrasings",
+                 "1 accepted, 0 rejected, 1 disputed", "dispute first, then teach"):
+        assert must in text, must

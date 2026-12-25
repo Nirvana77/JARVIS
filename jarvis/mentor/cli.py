@@ -17,6 +17,7 @@
     notes                      what she noted before
     log [--session ID]         the conversation so far
     lessons                    the lessons accepted and staged
+    report                     for the owner: every session's outcome
 
 Every op but ``log``, ``notes`` and ``lessons`` is a pair of turns in the
 session's transcript: what Edith asked, what JARVIS answered.
@@ -106,6 +107,35 @@ class CachedCandidates:  # pragma: no cover — the real embedder
                           similarity_floor=self.nlu.similarity_floor)
 
 
+def catcher(config):
+    """What the orchestrator takes before its classifier (by name or by form):
+    "Repeat that" and "Cancel Edith" never reach it, so a classifier label for
+    them means nothing (the first trial: Edith reported them as broken)."""
+    from jarvis.core import orchestrator as o
+
+    name = (getattr(getattr(config, "claude_code", None), "name", "") or "Claude Code").strip()
+
+    def caught(text: str) -> str | None:
+        if o._repeat_asked(text):
+            return "the repeat check"
+        if o._cancel_asked(text, name):
+            return f"the cancel-{name} check"
+        if o._progress_asked(text, name):
+            return f"the how-is-{name}-doing check"
+        if o._helper_asked(text, name) is not None:
+            return f"the talk-to-{name} check"
+        if o._learn_asked(text) is not None:
+            return "the learn-how-to check"
+        return None
+    return caught
+
+
+def staged_lessons(config) -> list:
+    from jarvis.mentor.mentee import Lesson
+
+    return [Lesson(l["text"], l["skill"], l.get("why", "")) for l in Exchange(mentor_dir(config)).staged()]
+
+
 def build_mentee(config) -> Mentee:  # pragma: no cover — loads the real model
     from jarvis.app import training_corpus
     from jarvis.core.orchestrator import _SELF_CHECK_SEED_PROBES
@@ -126,10 +156,48 @@ def build_mentee(config) -> Mentee:  # pragma: no cover — loads the real model
         make=(cached := CachedCandidates(classifier, nlu)), nearest=cached.nearest,
         descriptions=descriptions,
         from_use={r["heard"] for r in records if r.get("heard")},
+        caught=catcher(config), staged=staged_lessons(config),
     )
     for d in Exchange(mentor_dir(config)).disputes():
         mentee.dispute(d["text"], d["skill"])
     return mentee
+
+
+def report(ex: Exchange) -> str:
+    """For the owner: what came of the sessions, in one page."""
+    lines = ["# JARVIS and Edith: what came of it", ""]
+    staged, disputes = ex.staged(), ex.disputes()
+    lines.append(f"{len(ex.sessions())} session(s), {len(staged)} lesson(s) staged, "
+                 f"{len(disputes)} past turn(s) disputed.")
+    if staged:
+        lines += ["", "## Lessons JARVIS accepted (staged, not applied)"]
+        lines += [f"- {l['text']!r} => {l['skill']}: {l['reason']}" for l in staged]
+    if disputes:
+        lines += ["", "## Past turns Edith showed were mistakes"]
+        lines += [f"- {d['text']!r} is {d['skill']}" + (f" ({d['why']})" if d.get("why") else "")
+                  for d in disputes]
+    told = [(sid, t["text"]) for sid in ex.sessions() for t in ex.turns(sid) if t["kind"] == "for-owner"]
+    if told:
+        lines += ["", "## What Edith told you"]
+        lines += [f"- ({sid[:8]}) {text}" for sid, text in told]
+    for sid in ex.sessions():
+        kinds = [t["kind"] for t in ex.turns(sid)]
+        lines.append(f"\nSession {sid}: {kinds.count('accepted')} accepted, {kinds.count('rejected')} "
+                     f"rejected, {kinds.count('dispute')} disputed, {kinds.count('ask')} questions asked.")
+    notes = ex.notes()
+    if notes:
+        lines += ["", "## Edith's own notes about JARVIS", notes.rstrip()]
+    return "\n".join(lines)
+
+
+def _now_line(got: dict) -> str:
+    if got.get("caught"):
+        return f"now: caught by {got['caught']}"
+    n = got["now"]
+    line = f"now: {n['label']} {n['confidence']:.2f}"
+    if got.get("taught"):
+        line += f", with staged lessons: {got['taught']['label']} {got['taught']['confidence']:.2f}"
+    return line
 
 
 def run(config, op: str, args: list[str], *, days: int = 7, why: str = "", session: str | None = None,
@@ -156,6 +224,9 @@ def run(config, op: str, args: list[str], *, days: int = 7, why: str = "", sessi
         for l in ex.staged():
             p(f"{l['text']!r} => {l['skill']}  ({l['session']}) {l['reason']}")
         return 0
+    if op == "report":
+        p(report(ex))
+        return 0
     if op == "remember":
         text = " ".join(args).strip()
         if not text:
@@ -175,6 +246,14 @@ def run(config, op: str, args: list[str], *, days: int = 7, why: str = "", sessi
     if op == "digest":
         d = build_digest(_records(config), now=now or _dt.datetime.now(), days=days,
                          builtin_failures=_failures(config))
+        try:
+            mentee = mentee_factory(config)
+        except Exception:  # noqa: BLE001 — no model: the report without "now"
+            mentee = None
+        if mentee is not None:
+            for u in d.unclear:
+                d.now[u.heard] = _now_line(mentee.answer(u.heard))
+            d.suspects = mentee.suspects()
         text = d.as_text()
         ex.say("edith", "ask", f"How have you been doing, the last {days} days?", sid=session)
         ex.say("jarvis", "digest", text, sid=session, questions=d.questions())
@@ -184,10 +263,18 @@ def run(config, op: str, args: list[str], *, days: int = 7, why: str = "", sessi
     mentee = mentee_factory(config)
     if op == "ask":
         text = " ".join(args).strip()
-        got = mentee.classify(text)
-        ranked = ", ".join(f"{l} {c:.2f}" for l, c in got["ranked"])
-        answer = (f"I would take {text!r} as {got['label']} ({got['confidence']:.2f}, similarity "
-                  f"{got['similarity']:.2f}). Ranked: {ranked}.")
+        got = mentee.answer(text)
+        now_ = got["now"]
+        ranked = ", ".join(f"{l} {c:.2f}" for l, c in now_["ranked"])
+        answer = (f"I would take {text!r} as {now_['label']} ({now_['confidence']:.2f}, similarity "
+                  f"{now_['similarity']:.2f}). Ranked: {ranked}.")
+        if got.get("taught"):
+            t = got["taught"]
+            answer += (f" With the {len(mentee.staged)} lesson(s) staged so far: {t['label']} "
+                       f"({t['confidence']:.2f}).")
+        if got["caught"]:
+            answer = (f"{text!r} never reaches my classifier: {got['caught']} takes it first, and "
+                      f"that works today. (My classifier alone would say {now_['label']}.)")
         ex.say("edith", "ask", text, sid=session)
         ex.say("jarvis", "classify", answer, sid=session, **got)
         p(answer)

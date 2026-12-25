@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# One mentoring session between Edith (a headless Claude Code session) and
+# JARVIS, through `python -m jarvis mentor` only. Experimental: branch
+# jarvis-edith-mentor.
+#
+#   scripts/mentor-session [--budget USD]     (default 3)
+#
+# Run it in a checkout whose data/ is a COPY, never the shared one: lessons
+# are only staged there, but the transcript, disputes and notes are written
+# under data/mentor/. Edith may run nothing but the mentor command, and may
+# edit no file. What she said and what JARVIS answered is in data/mentor/;
+# her own output goes to data/mentor/runs/<time>.log.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+budget=3
+[[ "${1:-}" == "--budget" ]] && budget="$2"
+if [[ -L data ]]; then
+    echo "data/ is a link (the shared one?): copy it first: rm data && cp -a <main>/data data" >&2
+    exit 2
+fi
+mkdir -p data/mentor/runs
+log="data/mentor/runs/$(date -u +%Y%m%d-%H%M%S).log"
+claude -p "$(cat jarvis/mentor/edith_brief.md)" \
+    --allowedTools "Bash(.venv/bin/python -m jarvis mentor:*)" \
+    --disallowedTools "Edit" "Write" "NotebookEdit" "WebFetch" "WebSearch" \
+    --max-budget-usd "$budget" \
+    2>&1 | tee "$log"
+echo "transcript: .venv/bin/python -m jarvis mentor log   (run log: $log)"

@@ -51,6 +51,10 @@ class Digest:
     corrections: list[dict] = field(default_factory=list)
     confusions: list[tuple[str, str, int]] = field(default_factory=list)
     builtin_failures: list[str] = field(default_factory=list)
+    #: heard -> how he takes it today ("now: pc 0.70"): filled in by the CLI
+    now: dict[str, str] = field(default_factory=dict)
+    #: phrasings learned from use unlike the rest of their skill (CLI)
+    suspects: list[tuple[str, str, float, str]] = field(default_factory=list)
 
     def questions(self, n: int = 5) -> list[str]:
         """What JARVIS would like to know, in his words."""
@@ -67,6 +71,9 @@ class Digest:
             near = (f" My nearest skill was {u.runner_up[0]} ({u.runner_up[1]:.2f})."
                     if u.runner_up else "")
             out.append(f"I heard {u.heard!r} {times}, and {what}.{near} Which skill was meant, if any?")
+        for text, label, _sim, _near in self.suspects[:3]:
+            out.append(f"I learned {text!r} as {label}, and it is unlike my other {label} examples."
+                       " Was that a mistake?")
         for label, other, n_ in self.confusions[:3]:
             out.append(f"I keep weighing {label} against {other} ({n_} times). What tells them apart?")
         return out
@@ -83,6 +90,8 @@ class Digest:
                 tag = " [declined]" if u.declined else ""
                 lines.append(f"- x{u.times} {u.heard!r} -> {u.path}, {u.label} {u.confidence:.2f}{ru}{tag}"
                              f" | I said: {u.said[:100]!r}")
+                if u.heard in self.now:
+                    lines.append(f"    {self.now[u.heard]}")
         if self.corrections:
             lines.append("\nWhere I was corrected or asked again:")
             for c in self.corrections:
@@ -94,6 +103,10 @@ class Digest:
         if self.builtin_failures:
             lines.append("\nBuiltins that failed in use:")
             lines.extend(f"- {f}" for f in self.builtin_failures)
+        if self.suspects:
+            lines.append("\nPhrasings I learned from use that look like nothing else of their skill"
+                         " (were they mistakes?):")
+            lines.extend(f"- {t!r} under {l} (nearest: {n!r}, {sim:.2f})" for t, l, sim, n in self.suspects)
         qs = self.questions()
         if qs:
             lines.append("\nMy questions for you:")
