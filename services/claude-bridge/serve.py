@@ -14,9 +14,11 @@ itself when its tests are green (the owner's decision, 2026-12-15).
       GET  /jobs/<id>/events?after=N&wait=S  -> {"events": [...]}  (long poll)
       POST /jobs/<id>/answer        {qid, text}
       POST /jobs/<id>/cancel        -> {"cancelled": bool}  (the owner called it off)
+      POST /jobs/<id>/message       {text, question?} -> {"answered": bool}  (the owner, mid-job)
     the session, "X-Bridge-Key: <its own key>" (owner.py does this):
       POST /jobs/<id>/ask           {text, timeout?} -> {"answer"}  (blocks)
       POST /jobs/<id>/tell          {text}
+      POST /jobs/<id>/reply         {text}   (its answer to the owner's question)
       POST /jobs/<id>/done          {text, ok}
       POST /jobs/<id>/stopped       {text}   (the Stop hook)
     GET /healthz
@@ -59,6 +61,8 @@ MAX_WAIT_S = 30.0
 ASK_TIMEOUT_S = 3600.0
 #: the answer typed into a session that is not waiting in ``owner ask``
 TYPED_PREFIX = "[JARVIS, from the owner] "
+#: the owner's question, typed into a running session: answered with `reply`
+QUESTION_PREFIX = "[JARVIS, the owner asks you] "
 DAY_S = 86_400.0
 
 
@@ -105,7 +109,10 @@ Make JARVIS able to do it, in this repository, the way the owner would at the ke
 
 The owner is not at a screen. Talk to them only through JARVIS, who speaks in the room they asked from and passes back what they say:
 - `{owner} ask "question"` waits for their spoken answer and prints it (empty if none came). One short spoken sentence, as JARVIS would say it to them: no paths, code, URLs or lists. Ask when you need a decision or something only they know (which calendar, an account), not for permission.
-- `{owner} tell "progress"`: a short spoken line, at most three times in the whole job.
+- `{owner} tell "progress"`: a short spoken line when there is real progress worth a sentence (you found what you need, the tests are written, it works in the dry-run). Up to about ten in a job; never chatter.
+- `{owner} reply "answer"`: your answer to a question the owner asked you (below), in a sentence or two as JARVIS would say it. Then carry on with the work.
+
+The owner can talk to you while you work, through JARVIS. Lines typed into your session that begin "{TYPED_PREFIX.strip()}" are them speaking to you (a correction, an extra wish, an answer): take it into account and carry on; use `{owner} reply` if it needs an acknowledgement or you are unsure what they meant. Lines that begin "{QUESTION_PREFIX.strip()}" are their questions: answer with `{owner} reply` straight away, then carry on. It is a conversation: if their answer to your question is unclear or is itself a question, answer it or ask again with `{owner} ask`.
 - `{owner} done "what JARVIS can do now, and how to ask him"` when it is merged; `{owner} done --failed "why, in a sentence"` if it cannot be done.
 
 A secret (a token, a password, a private URL) never goes on a command line, in a commit, in a question or in anything you tell. If one is needed, it goes in .env (the brain's checkout {repo}/.env, and the pod's Secret jarvis-env in namespace jarvis, the way scripts/set-github-token does it); ask the owner where to find it, not what it is.
@@ -113,7 +120,19 @@ A secret (a token, a password, a private URL) never goes on a command line, in a
 When the full suite is green and the dry-run works, merge it yourself; the owner has allowed this for these jobs:
   git fetch origin && git checkout -B land-{branch} origin/develop && git merge --no-ff {branch} -m "Merge branch '{branch}': <summary>" && git push origin HEAD:develop
 The push deploys the pod. Push to develop only, and never force-push: if the push is refused, fetch and merge again. A change to the cluster's config (the k8s repo, Jarvis/prod/ only) is allowed too: commit and push it there, then apply it. Then say done.
-""" + _called(job) + (f"\n{note.strip()}\n" if note.strip() else "")
+""" + _called(job) + _follows(job) + (f"\n{note.strip()}\n" if note.strip() else "")
+
+
+def _follows(job: dict) -> str:
+    """The job before this one, finished today: what the owner says now may
+    be a change to it ("also make it say when the PC is on")."""
+    prev = job.get("follows")
+    if not prev:
+        return ""
+    return (f"\nYour previous job for the owner, today, was to learn to: {prev['what']} "
+            f"(branch {prev['branch']}, {prev['state']}). It ended with: \"{prev.get('last', '')}\" "
+            "If this request changes or adds to that work, start from what is on develop now "
+            "(git log --grep the branch name). If it is unrelated, ignore this.\n")
 
 
 def _why(job: dict) -> str:
@@ -230,6 +249,7 @@ class Bridge:
                 "reason": str(request.get("reason", "")),
                 "said": str(request.get("said") or "")[:500],
                 "direct": bool(request.get("direct")),
+                "follows": self._last_today(now) if request.get("follows") else None,
                 "device": request.get("device"),
                 "name": str(request.get("name") or "Claude Code").strip()[:40] or "Claude Code",
                 "branch": branch,
@@ -259,6 +279,48 @@ class Bridge:
             job["terminal"] = terminal
             self._event(job, "started", f"Claude Code is working on it in {terminal}.")
             return dict(job)
+
+    def _last_today(self, now: float) -> dict | None:
+        ended = [j for j in self._state["jobs"].values()
+                 if j.get("finished") and now - j["finished"] < DAY_S]
+        if not ended:
+            return None
+        j = max(ended, key=lambda j: j["finished"])
+        said = [e for e in j["events"] if e["kind"] in ("done", "failed")]
+        return {"id": j["id"], "what": j["what"], "branch": j["branch"], "state": j["state"],
+                "last": said[-1]["text"] if said else ""}
+
+    def message(self, job_id: str, text: str, question: bool = False) -> dict:
+        """The owner, to the running session (2026-12-25). A question it
+        waits on (``ask``, or one its turn ended with) is answered by it;
+        anything else is typed in. KeyError: no such running job."""
+        text = str(text or "").strip()
+        if not text:
+            raise ValueError("nothing to say")
+        with self._cond:
+            job = self._job(job_id)
+            if job["state"] != "running":
+                raise KeyError(job_id)
+            self._event(job, "message", text, question=bool(question))
+            # a question of the owner's is no answer to one of its own
+            open_qs = [] if question else [
+                qid for qid, q in job["questions"].items() if q.get("answer") is None]
+            for qid in open_qs:
+                job["questions"][qid]["answer"] = text
+            waiting = [self._waiting[qid] for qid in open_qs if qid in self._waiting]
+            if waiting:
+                for box in waiting:
+                    box.append(text)
+                self._save()
+                self._cond.notify_all()
+                return {"answered": True}
+            if question:
+                job["owes_reply"] = True
+            self._save()
+            terminal = job["terminal"]
+        if terminal:
+            self.launcher.send(terminal, (QUESTION_PREFIX if question else TYPED_PREFIX) + text)
+        return {"answered": bool(open_qs)}
 
     def job(self, job_id: str) -> dict:
         with self._cond:
@@ -375,6 +437,12 @@ class Bridge:
             finally:
                 self._waiting.pop(qid, None)
 
+    def reply(self, job_id: str, key: str, text: str) -> None:
+        with self._cond:
+            job = self._session(job_id, key)
+            job["owes_reply"] = False
+            self._event(job, "reply", spoken(text))
+
     def tell(self, job_id: str, key: str, text: str) -> None:
         with self._cond:
             job = self._session(job_id, key)
@@ -444,6 +512,11 @@ class Bridge:
             job = self._session(job_id, key)
             said = spoken(text)
             if job["state"] != "running" or not said:
+                return
+            if job.get("owes_reply"):
+                # it answered the owner's question in prose and stopped
+                job["owes_reply"] = False
+                self._event(job, "reply", said)
                 return
             qid = secrets.token_hex(4)
             job["questions"][qid] = {"source": "stopped", "answer": None}
@@ -623,7 +696,7 @@ def make_server(bridge: Bridge, host: str, port: int, *, token: str, allow=None)
                     return None
                 if parts[:1] != ["jobs"]:
                     return self._reply(404, {"error": "not found"})
-                session = len(parts) == 3 and parts[2] in ("ask", "tell", "done", "stopped")
+                session = len(parts) == 3 and parts[2] in ("ask", "tell", "reply", "done", "stopped")
                 if session:
                     key = self.headers.get("X-Bridge-Key", "")
                     body = self._body()
@@ -634,6 +707,8 @@ def make_server(bridge: Bridge, host: str, port: int, *, token: str, allow=None)
                         return self._reply(200, {"answer": bridge.ask(job_id, key, text, timeout)})
                     if what == "tell":
                         bridge.tell(job_id, key, text)
+                    elif what == "reply":
+                        bridge.reply(job_id, key, text)
                     elif what == "done":
                         bridge.done(job_id, key, ok=bool(body.get("ok", True)), text=text)
                     else:
@@ -653,6 +728,10 @@ def make_server(bridge: Bridge, host: str, port: int, *, token: str, allow=None)
                     return self._reply(200, {"events": bridge.events(parts[1], after, wait)})
                 if method == "POST" and len(parts) == 3 and parts[2] == "cancel":
                     return self._reply(200, {"cancelled": bridge.cancel(parts[1])})
+                if method == "POST" and len(parts) == 3 and parts[2] == "message":
+                    body = self._body()
+                    return self._reply(200, bridge.message(
+                        parts[1], str(body.get("text", "")), bool(body.get("question"))))
                 if method == "POST" and len(parts) == 3 and parts[2] == "answer":
                     body = self._body()
                     bridge.answer(parts[1], str(body.get("qid", "")), str(body.get("text", "")))
