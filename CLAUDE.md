@@ -461,8 +461,19 @@ Rules worth knowing before changing things:
   startup retrains when a skill is unknown to the model or the corpus digest
   changed — learned phrasings are part of that digest.
 - **Every corpus goes through `Orchestrator._corpus`** (or `app.training_corpus`
-  at startup), which adds the learned phrasings. A retrain built from
-  `build_corpus` alone would silently unlearn them.
+  at startup), which adds the learned phrasings and Edith's applied mentor
+  lessons, and leaves out the learned phrasings she had JARVIS let go of
+  (`jarvis/mentor/live.py`). A retrain built from `build_corpus` alone would
+  silently unlearn them.
+- **Edith mentors JARVIS every night** (`PRD/experiment-mentor.md`):
+  `services/mentor/jarvis-mentor.timer` (systemd --user, 01:30 UTC) runs
+  `scripts/mentor-nightly` in the main checkout: a headless session that may
+  run only `python -m jarvis mentor`, then `mentor apply` (every staged
+  lesson checked again; those that pass go live), and, if the corpus
+  changed, a retrain here and a restart of the pod. `mentor report` shows
+  what is live; `mentor revoke "phrase"` undoes one (then
+  `MENTOR_SESSION=0 scripts/mentor-nightly`). It runs outside the brain and
+  starts no thread in it.
 - **M7 learns by itself, within bounds** (`[learning]`): phrasings only for
   skills, never for a guarded/meta action; builds capped per day; repairs
   capped per skill per day, then the skill is switched off; a permission

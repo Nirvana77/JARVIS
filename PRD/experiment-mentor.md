@@ -3,8 +3,8 @@
 Branch `jarvis-edith-mentor`, started 2026-12-25 at the owner's request: "I
 would like both Jarvis and Edith to learn with one another so that they can
 communicate and converse with one another to improve themselves. Keep this as
-a separate branch and a separate thing." **Not for develop yet; neither brain
-runs it.**
+a separate branch and a separate thing." Merged into develop on 2026-12-25; then, at the owner's word ("Run them
+nightly and have it do it live"), made nightly and live: see "Live" below.
 
 ## What it is
 
@@ -124,3 +124,28 @@ How the two learn from each other, as it turned out:
   that goes through the existing M12 bridge, with the owner's yes?
 - JARVIS asking Edith in the moment ("I didn't understand X: what did they
   mean?") rather than in a nightly digest.
+
+## Live (2026-12-25)
+
+- **Nightly**: `services/mentor/jarvis-mentor.timer` → `scripts/mentor-nightly`
+  in the main checkout, 01:30 UTC, $3 a session (`MENTOR_BUDGET`). Log:
+  `data/mentor/runs/nightly-<time>.log`.
+- **Applied, not just staged**: `mentor apply` checks every staged lesson and
+  unlearning again, against the corpus as it is that night (it moves:
+  phrasings learned from use, new skills), in the same gate as a session.
+  Each is marked `applied` or `dropped` (with the reason) in
+  `lessons.jsonl` / `unlearn.jsonl`. Applied lessons are the corpus's fourth
+  source (`source="mentor"`); applied unlearnings leave a learned phrasing
+  out (never a seed or a skill's own example). Both through
+  `jarvis/mentor/live.py`, read by `app.training_corpus` and
+  `Orchestrator._corpus`, so a runtime retrain keeps them.
+- **Then**: if the corpus changed, `nlu rebuild` on the host (the model is in
+  the shared `data/`, so the pod finds it current) and a pod restart.
+- **Undo**: `mentor revoke "phrase"`, then `MENTOR_SESSION=0
+  scripts/mentor-nightly`.
+
+First apply, on a copy of the live data: all 4 unlearnings and 8 lessons went
+through, nothing lost on 78 checks. Dry-run on the retrained model: "what's
+on the news?" → security_news (was recall), "repeat the news for me" →
+security_news 0.83, "is my PCM" → pc (which then asks for the PC by name:
+the skill wants the word), "what time is it" and recall unchanged.

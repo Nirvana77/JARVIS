@@ -95,7 +95,7 @@ def _build_parser() -> argparse.ArgumentParser:
     learning.add_argument("--device", help="log: one device's turns")
     mentor = sub.add_parser("mentor", help="experimental: JARVIS and Edith learning from each other")
     mentor.add_argument("op", choices=["start", "digest", "ask", "skills", "examples", "teach",
-                                       "tell", "unlearn", "dispute", "remember", "notes", "log", "lessons", "report"])
+                                       "tell", "unlearn", "dispute", "apply", "revoke", "remember", "notes", "log", "lessons", "report"])
     mentor.add_argument("args", nargs="*")
     mentor.add_argument("--days", type=int, default=7)
     mentor.add_argument("--why", default="")

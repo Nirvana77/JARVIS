@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The nightly mentor run (the owner, 2026-12-25: "Run them nightly and have it
+# do it live"), by services/mentor/jarvis-mentor.timer, in the main checkout:
+#
+#   1. a session: Edith reads JARVIS's report and teaches (scripts/mentor-session)
+#   2. `mentor apply`: every staged lesson and unlearning checked again against
+#      the corpus as it is now; those that pass go into the live corpus
+#   3. if the corpus changed: retrain here (the model is in the shared data/,
+#      so the pod finds it current and does not train again), then restart the
+#      pod so it loads it. A dev brain running by hand loads it at its next start.
+#
+# Undo: .venv/bin/python -m jarvis mentor revoke "phrase", then run this with
+# MENTOR_SESSION=0 (no session, just apply, retrain and restart).
+#
+# Env: MENTOR_BUDGET (USD, default 3), MENTOR_SESSION=0 (skip step 1),
+# MENTOR_RESTART=0 (skip the pod restart).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p data/mentor/runs
+log="data/mentor/runs/nightly-$(date -u +%Y%m%d-%H%M%S).log"
+exec >>"$log" 2>&1
+echo "== $(date -u +%FT%TZ) mentor nightly at $(git rev-parse --short HEAD)"
+
+if [[ "${MENTOR_SESSION:-1}" == 1 ]]; then
+    echo "== session"
+    scripts/mentor-session --budget "${MENTOR_BUDGET:-3}" || echo "session ended with $? (applying what is staged anyway)"
+fi
+
+echo "== apply"
+out=$(.venv/bin/python -m jarvis mentor apply 2>/dev/null) || { echo "apply failed"; exit 1; }
+echo "$out"
+grep -q '^corpus changed: yes' <<<"$out" || { echo "== nothing to retrain"; exit 0; }
+
+echo "== retrain"
+.venv/bin/python -m jarvis nlu rebuild || { echo "retrain failed: the pod keeps its model"; exit 1; }
+if [[ "${MENTOR_RESTART:-1}" == 1 ]]; then
+    echo "== restart the pod"
+    kubectl -n jarvis rollout restart deploy/jarvis-brain &&
+        kubectl -n jarvis rollout status deploy/jarvis-brain --timeout=900s || exit 1
+fi
+echo "== done $(date -u +%FT%TZ)"

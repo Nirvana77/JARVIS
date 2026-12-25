@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # One mentoring session between Edith (a headless Claude Code session) and
-# JARVIS, through `python -m jarvis mentor` only. Experimental: branch
-# jarvis-edith-mentor.
+# JARVIS, through `python -m jarvis mentor` only. Nightly, scripts/mentor-nightly
+# runs it in the main checkout and then applies what it staged.
 #
 #   scripts/mentor-session [--budget USD]     (default 3)
 #
-# Run it in a checkout whose data/ is a COPY, never the shared one: lessons
-# are only staged there, but the transcript, disputes and notes are written
-# under data/mentor/. Edith may run nothing but the mentor command, and may
+# Lessons are only staged by a session; `mentor apply` makes them live. In a
+# worktree, data/ must be a COPY (a link is refused): the transcript,
+# disputes and notes are written under data/mentor/. Edith may run nothing but the mentor command, and may
 # edit no file. What she said and what JARVIS answered is in data/mentor/;
 # her own output goes to data/mentor/runs/<time>.log.
 set -euo pipefail

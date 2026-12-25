@@ -15,7 +15,6 @@ live model is never touched.
 
 from __future__ import annotations
 
-import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -72,7 +71,9 @@ def parse_lesson(arg: str, why: str = "") -> Lesson:
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", text.strip().lower().rstrip(".!?"))
+    from jarvis.mentor.live import norm
+
+    return norm(text)
 
 
 class Mentee:
