@@ -373,8 +373,7 @@ def test_cli_ask_and_digest_say_how_it_is_today(tmp_config):
 
 
 def test_the_real_catchers(config):
-    caught = cli.catcher(dataclasses.replace(
-        config, claude_code=dataclasses.replace(config.claude_code, name="Edith")))
+    caught = cli.catcher(config)  # Edith whatever the config calls her
     assert caught("Repeat that.") == "the repeat check"
     assert caught("Cancel Edith.") == "the cancel-Edith check"
     assert caught("How is Edith getting on?") == "the how-is-Edith-doing check"
@@ -509,3 +508,13 @@ def test_once_let_go_it_can_be_taught_as_the_right_skill():
     m.unlearned = {"what does edith keep doing"}
     v, = m.try_lessons([Lesson("what does edith keep doing", "pc")])
     assert v.accepted, v.reason
+
+
+def test_examples_say_where_they_came_from(tmp_config):
+    m = unlearn_mentee(lambda c: {})
+    m.staged = [Lesson("shut it down", "clock")]
+    m.unlearned = {"what does edith keep doing"}
+    assert m.sourced("clock") == [("skill", "what time is it"), ("skill", "tell me the time"),
+                                  ("unlearned", "what does edith keep doing"), ("staged", "shut it down")]
+    _, text = _run(tmp_config, "examples", "clock", mentee=m)
+    assert "[unlearned] what does edith keep doing" in text and "[staged] shut it down" in text

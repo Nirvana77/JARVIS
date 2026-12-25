@@ -117,17 +117,20 @@ def catcher(config):
     them means nothing (the first trial: Edith reported them as broken)."""
     from jarvis.core import orchestrator as o
 
-    name = (getattr(getattr(config, "claude_code", None), "name", "") or "Claude Code").strip()
+    configured = (getattr(getattr(config, "claude_code", None), "name", "") or "Claude Code").strip()
+    # the pod calls her Edith; a checkout without [claude_code] has the default
+    names = list(dict.fromkeys([configured, "Edith"]))
 
     def caught(text: str) -> str | None:
         if o._repeat_asked(text):
             return "the repeat check"
-        if o._cancel_asked(text, name):
-            return f"the cancel-{name} check"
-        if o._progress_asked(text, name):
-            return f"the how-is-{name}-doing check"
-        if o._helper_asked(text, name) is not None:
-            return f"the talk-to-{name} check"
+        for name in names:
+            if o._cancel_asked(text, name):
+                return f"the cancel-{name} check"
+            if o._progress_asked(text, name):
+                return f"the how-is-{name}-doing check"
+            if o._helper_asked(text, name) is not None:
+                return f"the talk-to-{name} check"
         if o._learn_asked(text) is not None:
             return "the learn-how-to check"
         return None
@@ -296,10 +299,11 @@ def run(config, op: str, args: list[str], *, days: int = 7, why: str = "", sessi
         return 0
     if op == "examples":
         label = " ".join(args).strip()
-        found = mentee.examples(label)
+        found = mentee.sourced(label)
         ex.say("edith", "ask", f"What are your examples of {label}?", sid=session)
-        ex.say("jarvis", "examples", f"{len(found)} examples of {label}", sid=session, examples=found)
-        p("\n".join(found) if found else f"I have no examples of {label!r}.")
+        ex.say("jarvis", "examples", f"{len(found)} examples of {label}", sid=session,
+               examples=[f"[{src}] {text}" for src, text in found])
+        p("\n".join(f"[{src}] {text}" for src, text in found) if found else f"I have no examples of {label!r}.")
         return 0
     if op == "unlearn":
         text = " ".join(args).strip()

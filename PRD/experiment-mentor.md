@@ -69,7 +69,51 @@ Found while building it, before session 1:
 - Two lessons took 16 CPU-minutes (re-embedding the corpus per candidate);
   cached embeddings brought a `teach` to ~15 s, most of it loading the model.
 
-**Session 2**: see below.
+**Session 2**: Edith started from her notes, skipped what was fixed or
+caught, and found the first real fault in the live data by herself: learned
+phrasings filed under `recall` that belong elsewhere ("What's on the news?",
+"What the hell are you doing?", "What are these idiots doing?"). She
+disputed "Start the music." when it blocked a news lesson, then taught the
+lesson again, which is the loop the rejections are meant to drive, and wrote
+it down as a rule for herself. Changed after it: a lesson that is an example
+of *another* skill is named as such (it had read "one of my examples
+already"), JARVIS flags his own odd learned phrasings in the digest, and
+`mentor report` sums up every session for the owner.
+
+**Session 3**: three lessons accepted, the conflicting `recall` example
+named correctly, and a dispute of a learned phrasing that changed nothing
+(it was no past turn). Changed after it: **unlearning** — Edith proposes,
+JARVIS tries himself without the phrasing and stages its removal when
+nothing is lost; once let go of, it can be taught under the right skill.
+"Start the music." then blocked every unlearning too: the baseline decides it
+by 0.002 (music 0.407 vs open_app 0.405), so probes decided by less than
+0.05 no longer count.
+
+**Session 4**: nothing left to teach; Edith let go of the two remaining
+wrong `recall` phrasings (nothing lost) and skipped the two already gone.
+She reported the template fillers in `recall` ("what do my notes say about
+the weather in paris") as junk: they are deliberate (`PLACEHOLDER_FILLERS`,
+M5), so `examples` now marks each example's source and the brief explains
+templates. Her other reports stand: the progress check misses misheard forms
+("How is clock code doing?", "Can I sell Edith? Progress."), the old name
+Friday, and no skill for arithmetic or "I'm home".
+
+## Where it stands
+
+After four sessions: 7 lessons and 4 unlearnings staged, 3 past turns
+disputed, about $12 of Claude in all. The digest's misses are all either
+fixed, caught by a check, or covered by a staged lesson. What remains is for
+the owner (`python -m jarvis mentor report` in this worktree).
+
+How the two learn from each other, as it turned out:
+
+- **Edith learns from JARVIS** through his reasons and her notes: by session
+  2 she disputed a blocking past turn and retaught on her own; by session 4
+  she checked what was already let go before asking again.
+- **JARVIS learns from Edith** through lessons, disputes and unlearnings,
+  each checked on a candidate before he takes it. His own answers improved
+  each round because her sessions showed where they misled her.
+
 
 ## Open questions (for the owner)
 

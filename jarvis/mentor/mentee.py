@@ -150,6 +150,17 @@ class Mentee:
     def examples(self, label: str) -> list[str]:
         return [e.text for e in self.corpus if e.label == label]
 
+    def sourced(self, label: str) -> list[tuple[str, str]]:
+        """(source, text): seed (intents.json, templates included), skill (its
+        own MANIFEST), learned (from use), staged (a lesson), unlearned.
+        Session 4: Edith took the deliberate template fillers for junk."""
+        out = []
+        for e in self.corpus:
+            if e.label == label:
+                out.append(("unlearned" if _norm(e.text) in self.unlearned else e.source, e.text))
+        out += [("staged", l.text) for l in self.staged if l.skill == label]
+        return out
+
     # -- learning -----------------------------------------------------------------
 
     def _candidate(self, lessons: list[Lesson]):
