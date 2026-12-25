@@ -93,6 +93,13 @@ def _build_parser() -> argparse.ArgumentParser:
     learning.add_argument("arg", nargs="?", help="undo: a phrasing id; enable: a skill name")
     learning.add_argument("--since", help="log: 2d, or a date (default: the last day)")
     learning.add_argument("--device", help="log: one device's turns")
+    mentor = sub.add_parser("mentor", help="experimental: JARVIS and Edith learning from each other")
+    mentor.add_argument("op", choices=["start", "digest", "ask", "skills", "examples", "teach",
+                                       "tell", "dispute", "remember", "notes", "log", "lessons"])
+    mentor.add_argument("args", nargs="*")
+    mentor.add_argument("--days", type=int, default=7)
+    mentor.add_argument("--why", default="")
+    mentor.add_argument("--session")
     edge = sub.add_parser("edge", help="M3: run the audio satellite (mic + speaker only)")
     edge.add_argument("--server", help="override [edge] server_url")
     edge.add_argument("--device-id", help="override [edge] device_id")
@@ -128,6 +135,12 @@ def main(argv: list[str] | None = None) -> int:
         if overrides:
             config = replace(config, edge=replace(config.edge, **overrides))
         return run_edge(config)
+
+    if args.command == "mentor":
+        from jarvis.mentor import cli as mentor_cli
+
+        return mentor_cli.run(config, args.op, args.args, days=args.days, why=args.why,
+                              session=args.session)
 
     if args.command == "learning":
         # files only: no model, nothing heavy, safe beside a running brain

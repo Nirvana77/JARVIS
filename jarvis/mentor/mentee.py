@@ -1,0 +1,243 @@
+"""JARVIS's side of the conversation: answering Edith's questions about how
+he understands things, and checking the lessons she proposes before he will
+take them.
+
+A lesson is tried on a *candidate* classifier, trained in a temporary
+directory with the lesson added to his corpus. It is accepted when the
+candidate understands it and loses nothing a *baseline* gets right: the same
+corpus retrained without the lesson. Not the live model: that one was
+trained on an older corpus, so a retrain alone moves things, and the first
+trial run (2026-12-25) blamed a lesson for exactly that. The probes are his
+seed self-checks, his recent sure turns (which may themselves have been
+mistakes, so they are named as such) and one example of every skill. The
+live model is never touched.
+"""
+
+from __future__ import annotations
+
+import re
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from jarvis.nlu.corpus import Example
+
+#: lessons tried in one go
+MAX_LESSONS = 5
+#: already understood this surely: nothing to teach
+SURE = 0.7
+#: a lesson this unlike every example of its skill is not that skill: the
+#: first trial accepted "what is 9 plus 10 => clock" (0.23 to the nearest
+#: clock example); good lessons measured 0.73 and up
+ALIKE = 0.4
+
+
+@dataclass(frozen=True)
+class Lesson:
+    text: str
+    skill: str
+    why: str = ""
+
+
+@dataclass
+class Verdict:
+    lesson: Lesson
+    accepted: bool
+    reason: str
+    before: tuple[str, float] = ("", 0.0)
+    after: tuple[str, float] = ("", 0.0)
+    broke: list[tuple[str, str, str]] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {"text": self.lesson.text, "skill": self.lesson.skill, "why": self.lesson.why,
+                "accepted": self.accepted, "reason": self.reason,
+                "before": list(self.before), "after": list(self.after),
+                "broke": [list(b) for b in self.broke]}
+
+
+def parse_lesson(arg: str, why: str = "") -> Lesson:
+    """``"turn my computer off => pc"``."""
+    if "=>" not in arg:
+        raise ValueError(f"a lesson is 'phrase => skill', not {arg!r}")
+    text, skill = (p.strip() for p in arg.rsplit("=>", 1))
+    if not text or not skill:
+        raise ValueError(f"a lesson is 'phrase => skill', not {arg!r}")
+    return Lesson(text, skill, why)
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text.strip().lower().rstrip(".!?"))
+
+
+class Mentee:
+    """``classifier``: the live one (read only). ``corpus``: what it was
+    trained on. ``train``/``load``: how a candidate is made from a corpus,
+    injected so tests can make it cheap."""
+
+    def __init__(
+        self,
+        classifier,
+        corpus: list[Example],
+        probes: list[tuple[str, str]],
+        *,
+        train: Callable[[list[Example], Path], None] | None = None,
+        load: Callable[[Path], object] | None = None,
+        make: Callable[[list[Example]], object] | None = None,
+        descriptions: dict[str, str] | None = None,
+        from_use: set[str] | None = None,
+        nearest: Callable[[str, list[str]], tuple[float, str]] | None = None,
+    ) -> None:
+        self.classifier = classifier
+        self.corpus = list(corpus)
+        self.probes = list(probes)
+        self._train = train
+        self._load = load
+        #: a candidate straight from a corpus, no files (the CLI's: cached embeddings)
+        self._make = make
+        self.descriptions = descriptions or {}
+        self._base = None
+        #: (text, examples) -> (cosine, the nearest example); None: not checked
+        self._nearest = nearest
+        #: probes that are past turns (may have been mistakes), not examples
+        self.from_use: set[str] = set(from_use or ())
+
+    # -- answering --------------------------------------------------------------
+
+    def classify(self, text: str, classifier=None) -> dict:
+        p = (classifier or self.classifier).explain(text)
+        return {"text": text, "label": p.label, "confidence": round(float(p.confidence), 3),
+                "similarity": round(float(p.similarity), 3),
+                "ranked": [[l, round(float(c), 3)] for l, c in p.ranking[:3]]}
+
+    def skills(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for e in self.corpus:
+            counts[e.label] = counts.get(e.label, 0) + 1
+        return dict(sorted(counts.items()))
+
+    def examples(self, label: str) -> list[str]:
+        return [e.text for e in self.corpus if e.label == label]
+
+    # -- learning -----------------------------------------------------------------
+
+    def _candidate(self, lessons: list[Lesson]):
+        extra = [Example(text=l.text, label=l.skill, source="mentor") for l in lessons]
+        if self._make is not None:
+            return self._make(self.corpus + extra)
+        with tempfile.TemporaryDirectory(prefix="jarvis-mentor-") as tmp:
+            out = Path(tmp) / "model"
+            self._train(self.corpus + extra, out)
+            return self._load(out)
+
+    def dispute(self, text: str, skill: str) -> str:
+        """Edith says a past turn was JARVIS's mistake: it stops being a
+        probe, or becomes one with the right skill."""
+        before = len(self.probes)
+        self.probes = [(t, l) for t, l in self.probes if _norm(t) != _norm(text)]
+        if skill and skill != "none":
+            if skill not in self.skills():
+                raise ValueError(f"I have no skill called {skill!r}")
+            self.probes.append((text, skill))
+        self._base = None
+        if before == len(self.probes) and (not skill or skill == "none"):
+            return f"I wasn't holding on to {text!r}."
+        return (f"Understood: {text!r} is {skill}, not what I did then." if skill and skill != "none"
+                else f"Understood: {text!r} was my mistake; I no longer protect it.")
+
+    def baseline(self):
+        """The corpus retrained as it is, without any lesson (once)."""
+        if self._base is None:
+            self._base = self._candidate([])
+        return self._base
+
+    def _broke(self, candidate) -> list[tuple[str, str, str]]:
+        base = self.baseline()
+        broke = []
+        for text, label in self.probes:
+            if base.predict(text)[0] == label:
+                got = candidate.predict(text)[0]
+                if got != label:
+                    broke.append((text, label, got))
+        return broke
+
+    def _from_use(self, text: str) -> str:
+        if text in self.from_use:
+            return (" (that one is a turn of mine from use: if I got it wrong then, tell me so"
+                    " and it stops counting)")
+        return ""
+
+    def try_lessons(self, lessons: list[Lesson]) -> list[Verdict]:
+        if len(lessons) > MAX_LESSONS:
+            raise ValueError(f"at most {MAX_LESSONS} lessons at a time")
+        labels = set(self.skills())
+        known = {_norm(e.text) for e in self.corpus}
+        verdicts: dict[int, Verdict] = {}
+        tryable: list[tuple[int, Lesson]] = []
+        for i, lesson in enumerate(lessons):
+            before = self.classifier.predict(lesson.text)
+            if lesson.skill not in labels:
+                verdicts[i] = Verdict(lesson, False, f"I have no skill called {lesson.skill!r}.", before)
+            elif _norm(lesson.text) in known:
+                verdicts[i] = Verdict(lesson, False, "That is one of my examples already.", before)
+            elif before[0] == lesson.skill and before[1] >= SURE:
+                verdicts[i] = Verdict(lesson, False,
+                                      f"I already understand that as {lesson.skill} ({before[1]:.2f}).", before)
+            elif self._nearest is not None and (near := self._nearest(
+                    lesson.text, self.examples(lesson.skill)))[0] < ALIKE:
+                verdicts[i] = Verdict(
+                    lesson, False,
+                    f"That is nothing like what {lesson.skill} does: my nearest example of it is "
+                    f"{near[1]!r} ({near[0]:.2f}). If the owner means it, the skill itself has to "
+                    "change: tell the owner, not me.", before)
+            else:
+                tryable.append((i, lesson))
+        if tryable:
+            together = self._candidate([l for _, l in tryable])
+            broke_all = self._broke(together)
+            for i, lesson in tryable:
+                # with regressions, each lesson alone: whose fault was it?
+                cand = self._candidate([lesson]) if broke_all and len(tryable) > 1 else together
+                broke = self._broke(cand) if cand is not together else broke_all
+                before = self.classifier.predict(lesson.text)
+                after = cand.predict(lesson.text)
+                if broke:
+                    lost = "; ".join(f"{t!r} would become {g} instead of {w}{self._from_use(t)}"
+                                     for t, w, g in broke[:3])
+                    verdicts[i] = Verdict(lesson, False, f"It would cost me what I know: {lost}.",
+                                          before, after, broke)
+                elif after[0] != lesson.skill:
+                    verdicts[i] = Verdict(
+                        lesson, False,
+                        f"Even taught it, I would hear it as {after[0]} ({after[1]:.2f}). It is too far "
+                        f"from my other {lesson.skill} examples, or too close to {after[0]}: "
+                        "give me a phrasing nearer how the owner actually talks.",
+                        before, after)
+                else:
+                    verdicts[i] = Verdict(
+                        lesson, True,
+                        f"Learned: {before[0]} {before[1]:.2f} before, {after[0]} {after[1]:.2f} after, "
+                        f"nothing lost on {len(self.probes)} checks.", before, after)
+        return [verdicts[i] for i in range(len(lessons))]
+
+
+def probes_from(corpus: list[Example], records: list[dict], seed: tuple = (), *,
+                sure: float = 0.6, limit: int = 200) -> list[tuple[str, str]]:
+    """What a lesson must not unlearn: the seed self-checks, JARVIS's recent
+    sure, direct, successful turns, and the first example of every label."""
+    probes, seen = list(seed), {t for t, _ in seed}
+    for r in reversed(records):
+        if len(probes) >= limit:
+            break
+        if (r.get("path") == "direct" and r.get("outcome") == "ok" and r.get("skill")
+                and float(r.get("confidence") or 0) >= sure and r.get("heard") not in seen):
+            probes.append((r["heard"], r["skill"]))
+            seen.add(r["heard"])
+    firsts: dict[str, str] = {}
+    for e in corpus:
+        firsts.setdefault(e.label, e.text)
+    for label, text in firsts.items():
+        if text not in seen:
+            probes.append((text, label))
+            seen.add(text)
+    return probes
