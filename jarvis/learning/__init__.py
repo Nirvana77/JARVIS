@@ -14,17 +14,21 @@ from __future__ import annotations
 from jarvis.learning.interactions import InteractionLog
 from jarvis.learning.phrasings import Phrasing, Phrasings
 from jarvis.learning.state import LearningState
+from jarvis.mentor.live import MentorLayer
 
 __all__ = ["InteractionLog", "Learning", "LearningState", "Phrasing", "Phrasings"]
 
 
 class Learning:
-    def __init__(self, settings, log: InteractionLog, phrasings: Phrasings, state: LearningState):
+    def __init__(self, settings, log: InteractionLog, phrasings: Phrasings, state: LearningState,
+                 mentor: MentorLayer | None = None):
         #: ``config.learning``
         self.settings = settings
         self.log = log
         self.phrasings = phrasings
         self.state = state
+        #: what Edith's mentor sessions put into the corpus (applied only)
+        self.mentor = mentor or MentorLayer(None)
 
     @classmethod
     def from_config(cls, config) -> "Learning":
@@ -37,6 +41,7 @@ class Learning:
                 config.learning_dir / "phrasings.json", max_per_label=settings.max_per_label
             ),
             LearningState(config.learning_dir / "state.json"),
+            MentorLayer(config.data_dir / "mentor"),
         )
 
     @classmethod
@@ -49,6 +54,10 @@ class Learning:
             Phrasings(None, max_per_label=settings.max_per_label),
             LearningState(None),
         )
+
+
+def mentor_layer(config) -> MentorLayer:
+    return MentorLayer(config.data_dir / "mentor")
 
 
 def learned_examples(config) -> list[tuple[str, str]]:

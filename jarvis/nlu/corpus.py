@@ -95,11 +95,18 @@ def build_corpus(
     intents_path: str | Path = DEFAULT_INTENTS_PATH,
     manifests: Sequence[SkillManifest] = (),
     learned: Iterable[tuple[str, str]] = (),
+    mentor: Iterable[tuple[str, str]] = (),
+    unlearned: Iterable[str] = (),
 ) -> list[Example]:
     """``learned`` (M7): ``(text, label)`` pairs picked up from confirmed
     turns. One whose label is neither a seed intent nor a skill here (a skill
     that was removed since) is left out, so a model never gains a class that
-    nothing can handle."""
+    nothing can handle.
+
+    ``mentor``: lessons Edith taught and JARVIS accepted and re-checked
+    (``jarvis.mentor.live``), under the same rule. ``unlearned``: learned
+    phrasings (normalised, lower case) he agreed to let go of; they take out
+    only what was learned from use, never a seed or a skill's own example."""
     seen: set[tuple[str, str]] = set()
     examples: list[Example] = []
 
@@ -123,9 +130,14 @@ def build_corpus(
             add(example, manifest.name, "skill")
 
     known = {e.label for e in examples}
+    gone = set(unlearned)
     for text, label in learned:
-        if label in known:
+        # the mentor's norm (jarvis.mentor.live): case, spacing, a closing .!?
+        if label in known and " ".join(text.strip().lower().rstrip(".!?").split()) not in gone:
             add(text, label, "learned")
+    for text, label in mentor:
+        if label in known:
+            add(text, label, "mentor")
 
     return examples
 

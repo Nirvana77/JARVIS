@@ -54,9 +54,16 @@ def _discover(config: Config, *args, **kwargs) -> Registry:
 
 # -- NLU bootstrap ----------------------------------------------------------
 
-def training_corpus(config: Config, registry: Registry):
-    """Seeds, the skills' examples and (M7) the phrasings learned from use."""
-    return build_corpus(manifests=registry.manifests(), learned=learned_examples(config))
+def training_corpus(config: Config, registry: Registry, *, mentor: bool = True):
+    """Seeds, the skills' examples, (M7) the phrasings learned from use and
+    Edith's applied mentor lessons and unlearnings. ``mentor=False``: the
+    corpus without them, which the mentor itself checks lessons against."""
+    from jarvis.learning import mentor_layer
+
+    layer = mentor_layer(config) if mentor else None
+    return build_corpus(manifests=registry.manifests(), learned=learned_examples(config),
+                        mentor=layer.lessons() if layer else (),
+                        unlearned=layer.unlearned() if layer else ())
 
 
 def rebuild_nlu(config: Config, registry: Registry) -> TrainResult:

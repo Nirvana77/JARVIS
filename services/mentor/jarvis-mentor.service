@@ -1,0 +1,19 @@
+# jarvis-mentor — the nightly mentor session (scripts/mentor-nightly).
+#
+#   cp services/mentor/jarvis-mentor.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now jarvis-mentor.timer
+#   systemctl --user start jarvis-mentor     # once, now
+#
+# As the owner, like jarvis-claude-bridge: Edith is Claude Code with the
+# owner's login. Its log is data/mentor/runs/nightly-<time>.log.
+
+[Unit]
+Description=JARVIS mentor: Edith teaches JARVIS, the lessons that pass go live
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/Data/git/JARVIS
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/mnt/Data/git/JARVIS/scripts/mentor-nightly
+TimeoutStartSec=2h
+Nice=10

@@ -1892,14 +1892,18 @@ class Orchestrator:
                 self._last_skill["learned"] = phrasing.id
 
     def _corpus(self, manifests):
-        """Every retrain's corpus: seeds, the skills' examples and the learned
-        phrasings. A retrain that left the phrasings out would unlearn them."""
+        """Every retrain's corpus: seeds, the skills' examples, the learned
+        phrasings and Edith's applied lessons and unlearnings. A retrain that
+        left any out would unlearn them."""
         try:
             learned = self.learning.phrasings.examples()
         except OSError as exc:
             log.error("could not read the learned phrasings: %s", exc)
             learned = []
-        return build_corpus(manifests=manifests, learned=learned)
+        mentor = getattr(self.learning, "mentor", None)
+        return build_corpus(manifests=manifests, learned=learned,
+                            mentor=mentor.lessons() if mentor else (),
+                            unlearned=mentor.unlearned() if mentor else ())
 
     def _phrasings_due(self) -> bool:
         """Time to retrain on what was learned: enough phrasings waiting, or

@@ -4,9 +4,11 @@ Under ``<data>/mentor/``:
 
 - ``sessions/<id>.jsonl``: one conversation, a turn per line
   ``{"who": "edith"|"jarvis", "kind": ..., "text": ..., "data": {...}, "ts"}``
-- ``lessons.jsonl``: the lessons JARVIS accepted, *staged*: not in any
-  corpus until the owner applies them
-- ``unlearn.jsonl``: learned phrasings JARVIS agreed to let go of, staged
+- ``lessons.jsonl``: the lessons JARVIS accepted. ``status``: staged (in a
+  session), then applied or dropped by the nightly ``mentor apply``, or
+  revoked by the owner. Applied ones are in the live corpus
+  (``jarvis.mentor.live``)
+- ``unlearn.jsonl``: learned phrasings JARVIS agreed to let go of, the same way
 - ``disputes.jsonl``: past turns Edith showed were JARVIS's mistakes
 - ``edith-notes.md``: what Edith learned about JARVIS, read by her at the
   start of every session (her memory between sessions)
@@ -94,6 +96,34 @@ class Exchange:
         except OSError:
             return []
         return [json.loads(l) for l in lines if l.strip()]
+
+    def set_status(self, kind: str, text: str, status: str, reason: str = "") -> int:
+        """Mark the entries of ``kind`` ("lessons" or "unlearn") for ``text``
+        (case and spacing aside); the file is rewritten whole, atomically.
+        Returns how many were marked."""
+        from jarvis.mentor.live import norm
+
+        path = self.dir / f"{kind}.jsonl"
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return 0
+        out, n = [], 0
+        for line in lines:
+            if not line.strip():
+                continue
+            e = json.loads(line)
+            if norm(e.get("text", "")) == norm(text):
+                e["status"] = status
+                e["status_reason"] = reason
+                e["status_ts"] = self._clock().isoformat(timespec="seconds")
+                n += 1
+            out.append(json.dumps(e, ensure_ascii=False))
+        if n:
+            tmp = path.with_suffix(".jsonl.tmp")
+            tmp.write_text("".join(l + "\n" for l in out), encoding="utf-8")
+            tmp.replace(path)
+        return n
 
     def add_dispute(self, text: str, skill: str, why: str = "") -> None:
         """A past turn Edith showed was JARVIS's mistake: applied to his

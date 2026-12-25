@@ -35,7 +35,7 @@ import sys
 
 from jarvis.mentor.digest import build_digest
 from jarvis.mentor.exchange import Exchange
-from jarvis.mentor.mentee import Mentee, parse_lesson, probes_from
+from jarvis.mentor.mentee import Lesson, Mentee, parse_lesson, probes_from
 
 
 def mentor_dir(config):
@@ -140,7 +140,8 @@ def catcher(config):
 def staged_lessons(config) -> list:
     from jarvis.mentor.mentee import Lesson
 
-    return [Lesson(l["text"], l["skill"], l.get("why", "")) for l in Exchange(mentor_dir(config)).staged()]
+    return [Lesson(l["text"], l["skill"], l.get("why", "")) for l in Exchange(mentor_dir(config)).staged()
+            if l.get("status", "staged") in ("staged", "applied")]
 
 
 def build_mentee(config) -> Mentee:  # pragma: no cover — loads the real model
@@ -151,7 +152,8 @@ def build_mentee(config) -> Mentee:  # pragma: no cover — loads the real model
     from jarvis.skills.registry import Registry
 
     registry = Registry.discover(config)
-    corpus = training_corpus(config, registry)
+    # without the applied lessons and unlearnings: the mentee adds them itself
+    corpus = training_corpus(config, registry, mentor=False)
     nlu = config.nlu
     load = lambda d: Classifier.load(d, nlu.embedding_model, threshold=nlu.threshold,  # noqa: E731
                                      similarity_floor=nlu.similarity_floor)
@@ -164,7 +166,8 @@ def build_mentee(config) -> Mentee:  # pragma: no cover — loads the real model
         descriptions=descriptions,
         from_use={r["heard"] for r in records if r.get("heard")},
         caught=catcher(config), staged=staged_lessons(config),
-        unlearned=[u["text"] for u in Exchange(mentor_dir(config)).unlearned()],
+        unlearned=[u["text"] for u in Exchange(mentor_dir(config)).unlearned()
+                   if u.get("status", "staged") in ("staged", "applied")],
     )
     for d in Exchange(mentor_dir(config)).disputes():
         mentee.dispute(d["text"], d["skill"])
@@ -177,12 +180,17 @@ def report(ex: Exchange) -> str:
     staged, disputes, unlearned = ex.staged(), ex.disputes(), ex.unlearned()
     lines.append(f"{len(ex.sessions())} session(s), {len(staged)} lesson(s) staged, "
                  f"{len(unlearned)} learned phrasing(s) to drop, {len(disputes)} past turn(s) disputed.")
+
+    def tag(e):
+        why = f" ({e['status_reason']})" if e.get("status_reason") else ""
+        return f"[{e.get('status', 'staged')}]", why
     if staged:
-        lines += ["", "## Lessons JARVIS accepted (staged, not applied)"]
-        lines += [f"- {l['text']!r} => {l['skill']}: {l['reason']}" for l in staged]
+        lines += ["", "## Lessons JARVIS accepted (applied: in his live corpus)"]
+        lines += [f"- {tag(l)[0]} {l['text']!r} => {l['skill']}: {l['reason']}{tag(l)[1]}" for l in staged]
     if unlearned:
-        lines += ["", "## Learned phrasings JARVIS agreed to drop (staged, not applied)"]
-        lines += [f"- {u['text']!r} (under {u['skill']}): {u['reason']}" for u in unlearned]
+        lines += ["", "## Learned phrasings JARVIS agreed to drop (applied: out of his live corpus)"]
+        lines += [f"- {tag(u)[0]} {u['text']!r} (under {u['skill']}): {u['reason']}{tag(u)[1]}"
+                  for u in unlearned]
     if disputes:
         lines += ["", "## Past turns Edith showed were mistakes"]
         lines += [f"- {d['text']!r} is {d['skill']}" + (f" ({d['why']})" if d.get("why") else "")
@@ -199,6 +207,56 @@ def report(ex: Exchange) -> str:
     if notes:
         lines += ["", "## Edith's own notes about JARVIS", notes.rstrip()]
     return "\n".join(lines)
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def apply_staged(ex: Exchange, mentee: Mentee) -> tuple[list[str], bool]:
+    """The nightly step: every staged lesson and unlearning checked again,
+    against the corpus as it is now (it changed since the session: phrasings
+    learned from use, new skills) plus what is applied already. Each is marked
+    applied or dropped; returns the lines to print and whether the live corpus
+    changed."""
+    from jarvis.mentor.live import norm
+    from jarvis.mentor.mentee import MAX_LESSONS
+
+    lessons, unlearnings = ex.staged(), ex.unlearned()
+    mentee.staged = [Lesson(e["text"], e["skill"], e.get("why", "")) for e in lessons
+                     if e.get("status") == "applied"]
+    mentee.unlearned = {norm(e["text"]) for e in unlearnings if e.get("status") == "applied"}
+    mentee._base = None
+    out, changed = [], False
+
+    def pending(entries):
+        seen, todo = set(), []
+        for e in entries:
+            if e.get("status", "staged") == "staged" and norm(e["text"]) not in seen:
+                seen.add(norm(e["text"]))
+                todo.append(e)
+        return todo
+
+    for e in pending(unlearnings):
+        v = mentee.try_unlearn(e["text"], e.get("why", ""))
+        ex.set_status("unlearn", e["text"], "applied" if v.accepted else "dropped", v.reason)
+        out.append(f"{'UNLEARNED' if v.accepted else 'KEPT'} {e['text']!r}: {v.reason}")
+        if v.accepted:
+            mentee.unlearned.add(norm(e["text"]))
+            mentee._base = None
+            changed = True
+    todo = pending(lessons)
+    for i in range(0, len(todo), MAX_LESSONS):
+        batch = [Lesson(e["text"], e["skill"], e.get("why", "")) for e in todo[i:i + MAX_LESSONS]]
+        for v in mentee.try_lessons(batch):
+            ex.set_status("lessons", v.lesson.text, "applied" if v.accepted else "dropped", v.reason)
+            out.append(f"{'APPLIED' if v.accepted else 'DROPPED'} {v.lesson.text!r} => {v.lesson.skill}: "
+                       f"{v.reason}")
+            if v.accepted:
+                mentee.staged.append(v.lesson)
+                changed = True
+        mentee._base = None
+    return out, changed
 
 
 def _now_line(got: dict) -> str:
@@ -238,6 +296,18 @@ def run(config, op: str, args: list[str], *, days: int = 7, why: str = "", sessi
     if op == "report":
         p(report(ex))
         return 0
+    if op == "revoke":
+        text = " ".join(args).strip()
+        was = [e.get("status") for e in ex.staged() + ex.unlearned()
+               if text and _norm(e.get("text", "")) == _norm(text)]
+        n = (ex.set_status("lessons", text, "revoked", "the owner") +
+             ex.set_status("unlearn", text, "revoked", "the owner")) if text else 0
+        if not n:
+            p(f"Nothing taught or let go of as {text!r}.")
+            return 2
+        p(f"revoked {text!r} ({n} entr{'y' if n == 1 else 'ies'})")
+        p(f"corpus changed: {'yes' if 'applied' in was else 'no'}")
+        return 0
     if op == "remember":
         text = " ".join(args).strip()
         if not text:
@@ -272,6 +342,12 @@ def run(config, op: str, args: list[str], *, days: int = 7, why: str = "", sessi
         return 0
 
     mentee = mentee_factory(config)
+    if op == "apply":
+        lines, changed = apply_staged(ex, mentee)
+        for line in lines or ["nothing staged"]:
+            p(line)
+        p(f"corpus changed: {'yes' if changed else 'no'}")
+        return 0
     if op == "ask":
         text = " ".join(args).strip()
         got = mentee.answer(text)
