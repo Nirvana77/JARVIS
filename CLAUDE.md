@@ -486,7 +486,14 @@ Assistant" — goes to the session with the job). Asked for by name ("send Edith
 to …", "ask Edith to learn how to …": `_task_asked`), a task goes to her at
 once, with no factory and no question; and a request the factory said
 CANNOT to earlier the same day is offered to her again rather than refused
-(status `cannot` in the learning state). "Cancel Edith" stops
+(status `cannot` in the learning state). While she works the owner can
+talk to her (`_helper_asked`, 2026-12-25): "tell Edith …" / "Edith, …" is
+typed into her session (the bridge's `POST /jobs/<id>/message`), and
+answers a question she is waiting on if there is one; "ask Edith why …"
+is typed in as a question, and her `owner.py reply` (or the turn she ends
+with) comes back as a `reply` event, said as "Edith says, sir: …". With no
+job running, a task or message starts one that knows her last job that day
+(`follows`), and a question gets how that one went. "Cancel Edith" stops
   it (`_cancel_asked`, the bridge's `POST /jobs/<id>/cancel`). Both since
   2026-12-18, when a build JARVIS started itself from a mishearing went
   straight to Edith. The session asks the owner through JARVIS (`owner.py ask`,

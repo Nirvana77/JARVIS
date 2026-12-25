@@ -358,6 +358,50 @@ def _task_asked(text: str, name: str) -> str | None:
     return None
 
 
+#: Talking with Edith while she works (2026-12-25): "ask Edith why …", "tell
+#: Edith that …", "Edith, don't touch the lights". Checked after the task
+#: forms, which they would otherwise swallow.
+_Q_WORD = (r"(?:what|what's|why|how|whether|if|when|where|which|who|is|are|was|were|did|does|do|"
+           r"can|could|will|would|has|have|should)\b")
+_QUESTION_FORMS = (
+    r"ask\s+{who}\s+(?P<body>" + _Q_WORD + r".+)",
+    r"ask\s+{who}\s+(?P<body>about\s+.+)",
+    r"(?:hey\s+)?{who}\s*[,:]\s*(?P<body>" + _Q_WORD + r".+)",
+)
+_MESSAGE_FORMS = (
+    r"tell\s+{who}\s+(?:that\s+)?(?P<body>(?!to\b).+)",
+    r"let\s+{who}\s+know\s+(?:that\s+)?(?P<body>.+)",
+    r"(?:say|send)\s+(?:this\s+)?to\s+{who}\s*[,:]?\s*(?P<body>.+)",
+    r"(?:send|give)\s+{who}\s+(?:a\s+)?message\s*[,:]?\s*(?:saying\s+)?(?:that\s+)?(?P<body>.+)",
+    r"(?:hey\s+)?{who}\s*[,:]\s*(?P<body>.+)",
+)
+
+
+def _helper_asked(text: str, name: str) -> tuple[str, str] | None:
+    """What the owner says to Claude Code ("Edith") by name: ("question",
+    …), ("task", …) or ("message", …). None for anything else, and for the
+    progress and cancel forms, which are caught before this."""
+    if _cancel_asked(text, name) or _progress_asked(text, name):
+        return None
+    names = {n for n in (name.strip(), "Claude Code", "Claude") if n}
+    who = "(?:" + "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in sorted(names, key=len, reverse=True)) + ")"
+    body = text.strip().rstrip(".!?").strip()
+    body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
+    body = re.sub(r"^(?:please\s+)|(?:,?\s+please)$", "", body, flags=re.IGNORECASE)
+    for form in _QUESTION_FORMS:
+        m = re.fullmatch(form.format(who=who), body, re.IGNORECASE)
+        if m:
+            return "question", m.group("body").strip()
+    task = _task_asked(text, name)
+    if task is not None:
+        return "task", task
+    for form in _MESSAGE_FORMS:
+        m = re.fullmatch(form.format(who=who), body, re.IGNORECASE)
+        if m and len(m.group("body").split()) >= 2:
+            return "message", m.group("body").strip().rstrip(",").strip()
+    return None
+
+
 #: "Repeat that." (2026-12-19, on the Voice PE after an announcement): went
 #: to the reasoner twice, which had nothing to repeat. Caught before the
 #: classifier, as the progress question is. Only what asks to hear the last
@@ -1020,7 +1064,8 @@ class Orchestrator:
         if prev is None or self.standby:
             return None
         name = self._helper_name()
-        if _progress_asked(text, name) or _cancel_asked(text, name) or _repeat_asked(text):
+        if (_progress_asked(text, name) or _cancel_asked(text, name) or _repeat_asked(text)
+                or _helper_asked(text, name) is not None):
             # answered from the bridge, each time: asking again is asking again
             # (2026-12-18: the third "what is Edith doing?" went to the reasoner)
             return None
@@ -1120,8 +1165,8 @@ class Orchestrator:
         if not self.standby and _progress_asked(text, self._helper_name()):
             await self._claude_progress(text)
             return
-        if not self.standby and (task := _task_asked(text, self._helper_name())) is not None:
-            await self._task_for_helper(text, task)
+        if not self.standby and (asked := _helper_asked(text, self._helper_name())) is not None:
+            await self._talk_to_helper(text, *asked)
             return
         if not self.standby and (what := _learn_asked(text)) is not None:
             # taken at its word: whatever the classifier guessed, no reasoner
@@ -2878,7 +2923,54 @@ class Orchestrator:
         line = self._named_line(key, default)
         return line.replace("{text}", text) if "{text}" in line else f"{line} {text}".strip()
 
-    async def _task_for_helper(self, text: str, task: str) -> None:
+    async def _talk_to_helper(self, text: str, kind: str, body: str) -> None:
+        """Said to Edith by name (2026-12-25). While she works: passed into
+        her session (a question marked as one, her reply said when it comes;
+        a message while she waits for an answer is that answer). With
+        nothing running: a task or a message starts a job that knows her
+        last one today; a question is answered with how that one went."""
+        self._note_path("handover")
+        if self.handover is None:
+            await self._speak(self._named_line("claude_unplugged", "{name} is not connected to me, sir."))
+            return
+        try:
+            running = await asyncio.to_thread(self.handover.open_jobs)
+        except _handover.HandoverUnavailable as exc:
+            log.warning("talking to Claude Code: %s", exc)
+            await self._speak(self._named_line("claude_unreachable", "I can't reach {name} just now, sir."))
+            return
+        if not running:
+            if kind == "question":
+                await self._claude_progress(text)
+            else:
+                await self._task_for_helper(text, body, follows=True)
+            return
+        job = running[-1]
+        question = kind == "question"
+        try:
+            out = await asyncio.to_thread(self.handover.message, job["id"], body, question)
+        except _handover.HandoverUnavailable as exc:
+            log.warning("a message for Claude Code job %s: %s", job["id"], exc)
+            await self._speak(self._named_line("claude_unreachable", "I can't reach {name} just now, sir."))
+            return
+        log.info("Claude Code job %s: %s from the owner %r", job["id"], kind, body)
+        if (out or {}).get("answered"):
+            # her question, which JARVIS may still be waiting to ask: answered
+            for decision in self._decisions:
+                if decision.free and not decision.future.done():
+                    decision.future.set_result(body)
+            await self._speak(self._named_line("claude_answered", "I've given {name} your answer, sir."))
+        elif question:
+            await self._speak(self._named_line("claude_asked", "I've asked {name}, sir. I'll pass on the answer."))
+        else:
+            await self._speak(self._named_line("claude_told", "I've told {name}, sir."))
+        # her reply comes as an event: make sure this job is being followed
+        # (from where it was left, so nothing she said is said twice)
+        known = self.handover_state.jobs().get(job["id"]) if self.handover_state is not None else None
+        if known is not None:
+            self._follow_handover(job["id"], int(known.get("after", 0)), known.get("device"))
+
+    async def _task_for_helper(self, text: str, task: str, follows: bool = False) -> None:
         """"Send Edith a task to …": asked for by name, so handed over at once,
         in a task of its own (the bridge takes a while to start a session)."""
         self._note_path("handover")
@@ -2899,7 +2991,8 @@ class Orchestrator:
         async def go() -> None:
             _ORIGIN.set(origin)
             try:
-                await self._hand_over(request, ASKED_DIRECTLY, origin, line="handed_over_asked")
+                await self._hand_over(request, ASKED_DIRECTLY, origin, line="handed_over_asked",
+                                      follows=follows)
             finally:
                 if self._handovers.get(key) is asyncio.current_task():
                     del self._handovers[key]
@@ -2972,7 +3065,7 @@ class Orchestrator:
             await self._speak(self._named_line("claude_idle", "{name} has nothing of mine to work on, sir."))
 
     async def _hand_over(self, request: LearningRequest, reason: str, origin: str | None,
-                         said: str = "", line: str = "handed_over") -> None:
+                         said: str = "", line: str = "handed_over", follows: bool = False) -> None:
         """The owner said yes: start a Claude Code session for it through
         the bridge, and follow it in a task of its own (it may take hours, and
         must not hold up the learning queue). If the bridge will not, the
@@ -2992,6 +3085,9 @@ class Orchestrator:
             body["said"] = said
         if reason == ASKED_DIRECTLY:
             body["direct"] = True
+        if follows:
+            # the bridge adds her last job today, if there was one
+            body["follows"] = True
         try:
             job = await asyncio.to_thread(self.handover.start, body)
         except _handover.HandoverUnavailable as exc:
@@ -3062,6 +3158,9 @@ class Orchestrator:
             return False
         if kind == "progress":
             self._queue_notice(self._line_with("claude_says", "From {name}, sir: {text}", text))
+            return False
+        if kind == "reply":
+            self._queue_notice(self._line_with("claude_replies", "{name} says, sir: {text}", text))
             return False
         if kind == "done":
             self._queue_notice(self._line_with("claude_done", "{name} has finished, sir. {text}", text))

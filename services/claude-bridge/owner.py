@@ -4,6 +4,7 @@ the bridge (M12) uses to talk to them. Stdlib only.
 
     owner.py ask "Which calendar do you use, sir?"   # prints their spoken answer
     owner.py tell "The tests are written."
+    owner.py reply "Through Home Assistant's switch, sir."   # to the owner's question
     owner.py done "I can read your calendar now. Ask me what's next on it."
     owner.py done --failed "It needs a password I could not get."
     owner.py hook        # the session's Stop hook: what it said, on stdin
@@ -26,8 +27,8 @@ ASK_TIMEOUT_S = 3600.0
 
 
 def parse(argv: list[str]) -> tuple[str, str, bool]:
-    if not argv or argv[0] not in ("ask", "tell", "done", "hook"):
-        raise SystemExit("usage: owner.py ask|tell|done [--failed] TEXT  |  owner.py hook")
+    if not argv or argv[0] not in ("ask", "tell", "reply", "done", "hook"):
+        raise SystemExit("usage: owner.py ask|tell|reply|done [--failed] TEXT  |  owner.py hook")
     cmd, rest = argv[0], argv[1:]
     ok = True
     if cmd == "done" and rest[:1] == ["--failed"]:

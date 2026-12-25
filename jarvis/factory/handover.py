@@ -68,6 +68,11 @@ class BridgeClient:
     def answer(self, job_id: str, qid: str, text: str) -> None:
         self._call("POST", f"/jobs/{job_id}/answer", body={"qid": qid, "text": text})
 
+    def message(self, job_id: str, text: str, question: bool = False) -> dict:
+        """The owner, to the running session: ``{"answered": bool}`` (it was
+        the answer to a question the session was waiting on)."""
+        return self._call("POST", f"/jobs/{job_id}/message", body={"text": text, "question": question})
+
     def cancel(self, job_id: str) -> bool:
         """Stop the session ("cancel Edith"); False if it had already ended."""
         return bool(self._call("POST", f"/jobs/{job_id}/cancel", body={}).get("cancelled"))
