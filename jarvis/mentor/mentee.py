@@ -31,6 +31,11 @@ SURE = 0.7
 #: first trial accepted "what is 9 plus 10 => clock" (0.23 to the nearest
 #: clock example); good lessons measured 0.73 and up
 ALIKE = 0.4
+#: a probe the baseline itself decides by less than this is on the edge: any
+#: change tips it, so it cannot count against a lesson. Measured 2026-12-25:
+#: "Start the music." music 0.407 vs open_app 0.405 blocked every lesson and
+#: every unlearning; the next-closest probe had a margin of 0.169
+EDGE = 0.05
 
 
 @dataclass(frozen=True)
@@ -89,6 +94,7 @@ class Mentee:
         nearest: Callable[[str, list[str]], tuple[float, str]] | None = None,
         caught: Callable[[str], str | None] | None = None,
         staged: list[Lesson] = (),
+        unlearned: list[str] = (),
     ) -> None:
         self.classifier = classifier
         self.corpus = list(corpus)
@@ -105,6 +111,8 @@ class Mentee:
         self._caught = caught or (lambda _t: None)
         #: lessons accepted before: part of every candidate, so lessons build up
         self.staged = list(staged)
+        #: learned phrasings whose removal was accepted: left out of every candidate
+        self.unlearned = {_norm(t) for t in unlearned}
         #: probes that are past turns (may have been mistakes), not examples
         self.from_use: set[str] = set(from_use or ())
 
@@ -146,11 +154,12 @@ class Mentee:
 
     def _candidate(self, lessons: list[Lesson]):
         extra = [Example(text=l.text, label=l.skill, source="mentor") for l in [*self.staged, *lessons]]
+        corpus = [e for e in self.corpus if _norm(e.text) not in self.unlearned]
         if self._make is not None:
-            return self._make(self.corpus + extra)
+            return self._make(corpus + extra)
         with tempfile.TemporaryDirectory(prefix="jarvis-mentor-") as tmp:
             out = Path(tmp) / "model"
-            self._train(self.corpus + extra, out)
+            self._train(corpus + extra, out)
             return self._load(out)
 
     def dispute(self, text: str, skill: str) -> str:
@@ -186,6 +195,36 @@ class Mentee:
                 out.append((e.text, e.label, sim, near))
         return sorted(out, key=lambda x: x[2])
 
+    def try_unlearn(self, text: str, why: str = "") -> Verdict:
+        """Edith says a phrasing JARVIS learned from use is wrong (session 3:
+        "What does Edith keep doing?" under recall, which a dispute could not
+        touch). Only phrasings learned from use can go: the seed and the
+        skills' own examples are the owner's. Accepted when a candidate
+        without it loses nothing the baseline gets right."""
+        found = [e for e in self.corpus if _norm(e.text) == _norm(text)]
+        lesson = Lesson(text, found[0].label if found else "", why)
+        if not found:
+            return Verdict(lesson, False, f"{text!r} is not one of my examples.")
+        if _norm(text) in self.unlearned:
+            return Verdict(lesson, False, "I have let go of that one already.")
+        if any(e.source != "learned" for e in found):
+            return Verdict(lesson, False, f"{text!r} is one of my {found[0].label} examples from the "
+                           "owner's own code, not something I learned from use: tell the owner.")
+        base = self.baseline()
+        before = base.predict(text)
+        self.unlearned.add(_norm(text))
+        try:
+            cand = self._candidate([])
+            broke = [(t, w, g) for t, w, g in self._broke(cand) if _norm(t) != _norm(text)]
+        finally:
+            self.unlearned.discard(_norm(text))
+        after = cand.predict(text)
+        if broke:
+            lost = "; ".join(f"{t!r} would become {g} instead of {w}{self._from_use(t)}" for t, w, g in broke[:3])
+            return Verdict(lesson, False, f"Letting go of it would cost me: {lost}.", before, after, broke)
+        return Verdict(lesson, True, f"Let go: {text!r} was {before[0]} {before[1]:.2f}, without it "
+                       f"{after[0]} {after[1]:.2f}, nothing lost on {len(self.probes)} checks.", before, after)
+
     def baseline(self):
         """The corpus retrained with the lessons staged so far and none of
         the ones being tried (once): what he would know without them."""
@@ -193,10 +232,25 @@ class Mentee:
             self._base = self._candidate([])
         return self._base
 
+    def _margin(self, classifier, text: str) -> float:
+        explain = getattr(classifier, "explain", None)
+        if explain is None:
+            return 1.0
+        ranking = explain(text).ranking
+        return float(ranking[0][1] - ranking[1][1]) if len(ranking) > 1 else 1.0
+
+    def on_edge(self) -> list[str]:
+        """Probes the baseline gets right by a hair: not counted."""
+        base = self.baseline()
+        return [t for t, l in self.probes if base.predict(t)[0] == l and self._margin(base, t) < EDGE]
+
     def _broke(self, candidate) -> list[tuple[str, str, str]]:
         base = self.baseline()
+        edge = set(self.on_edge())
         broke = []
         for text, label in self.probes:
+            if text in edge:
+                continue
             if base.predict(text)[0] == label:
                 got = candidate.predict(text)[0]
                 if got != label:
@@ -213,7 +267,7 @@ class Mentee:
         if len(lessons) > MAX_LESSONS:
             raise ValueError(f"at most {MAX_LESSONS} lessons at a time")
         labels = set(self.skills())
-        known = {_norm(e.text): e.label for e in self.corpus}
+        known = {_norm(e.text): e.label for e in self.corpus if _norm(e.text) not in self.unlearned}
         known.update({_norm(l.text): l.skill for l in self.staged})
         verdicts: dict[int, Verdict] = {}
         tryable: list[tuple[int, Lesson]] = []

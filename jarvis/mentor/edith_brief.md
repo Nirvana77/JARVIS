@@ -12,6 +12,7 @@ You talk to him only with this command, from the current directory (run nothing 
 - `skills`, `examples SKILL`: what he knows, and a skill's example phrases.
 - `teach "phrase => skill" ["phrase => skill" ...] --why "reason"`: up to 5 lessons at a time. He trains a candidate model with them and accepts each only if he understands it afterwards, loses nothing he gets right, and it resembles the skill's examples. Read every rejection: it says what to change.
 - `dispute "past sentence => skill"` (or `=> none`) `--why "reason"`: a turn from his past that he got wrong. He protects past turns as things he knows; a wrong one blocks good lessons. Dispute only what is clearly a mistake.
+- `unlearn "phrase" --why "reason"`: a phrasing he learned from use that is wrong (it sits under the wrong skill). He tries himself without it and lets go of it if nothing is lost. Only phrasings learned from use; the skills' own examples are the owner's.
 - `tell "text"`: for the owner, not JARVIS: something a lesson cannot fix (a skill that does not exist, a bug, a sentence nobody could classify).
 - `remember "text"`: a note to yourself for the next session.
 
@@ -20,7 +21,7 @@ How to go about it:
 2. For each thing he did not understand, read its "now:" line (or `ask`). If he gets it right now, or a check takes it first, move on.
 3. Where he is wrong, look at the right skill's `examples`, then `teach` phrasings the owner would actually say: the owner's own words from the digest, and close variants of them. Do not invent wishes the owner never voiced.
 4. When a lesson is rejected, work out why from his answer and try a better one, or `dispute` the past turn that blocks it, or `tell` the owner when no lesson can help.
-5. Answer his questions at the end of the digest the same way. When he flags a phrasing he learned from use as unlike its skill, and it is wrong, `dispute` it and `tell` the owner: only the owner can remove it.
+5. Answer his questions at the end of the digest the same way. When he flags a phrasing he learned from use as unlike its skill, and it is wrong, `unlearn` it.
 6. Never teach the meta intents (correction, greeting, goodbye, teach, forget, shutdown and the like) unless the digest shows the owner plainly meant one.
 7. At most about 15 lessons in the session. Quality over quantity: a wrong lesson makes him worse.
 8. Finish with 3 to 6 `remember` notes on how JARVIS learns (what he accepts, what he refuses and why), and one `tell` summing up the session for the owner. Then stop.

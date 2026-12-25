@@ -10,6 +10,10 @@
                                and accepts or rejects each, saying why
     tell "text"                something for JARVIS's owner (a code change
                                that would help, a bug): kept in the transcript
+    unlearn "phrase" [--why TEXT]
+                               a phrasing JARVIS learned from use that is
+                               wrong: he tries himself without it, and lets
+                               go of it (staged) if nothing is lost
     dispute "past turn => skill|none"
                                a turn JARVIS got wrong in use: no longer a
                                check a lesson must pass (or checked as skill)
@@ -157,6 +161,7 @@ def build_mentee(config) -> Mentee:  # pragma: no cover — loads the real model
         descriptions=descriptions,
         from_use={r["heard"] for r in records if r.get("heard")},
         caught=catcher(config), staged=staged_lessons(config),
+        unlearned=[u["text"] for u in Exchange(mentor_dir(config)).unlearned()],
     )
     for d in Exchange(mentor_dir(config)).disputes():
         mentee.dispute(d["text"], d["skill"])
@@ -166,12 +171,15 @@ def build_mentee(config) -> Mentee:  # pragma: no cover — loads the real model
 def report(ex: Exchange) -> str:
     """For the owner: what came of the sessions, in one page."""
     lines = ["# JARVIS and Edith: what came of it", ""]
-    staged, disputes = ex.staged(), ex.disputes()
+    staged, disputes, unlearned = ex.staged(), ex.disputes(), ex.unlearned()
     lines.append(f"{len(ex.sessions())} session(s), {len(staged)} lesson(s) staged, "
-                 f"{len(disputes)} past turn(s) disputed.")
+                 f"{len(unlearned)} learned phrasing(s) to drop, {len(disputes)} past turn(s) disputed.")
     if staged:
         lines += ["", "## Lessons JARVIS accepted (staged, not applied)"]
         lines += [f"- {l['text']!r} => {l['skill']}: {l['reason']}" for l in staged]
+    if unlearned:
+        lines += ["", "## Learned phrasings JARVIS agreed to drop (staged, not applied)"]
+        lines += [f"- {u['text']!r} (under {u['skill']}): {u['reason']}" for u in unlearned]
     if disputes:
         lines += ["", "## Past turns Edith showed were mistakes"]
         lines += [f"- {d['text']!r} is {d['skill']}" + (f" ({d['why']})" if d.get("why") else "")
@@ -292,6 +300,19 @@ def run(config, op: str, args: list[str], *, days: int = 7, why: str = "", sessi
         ex.say("edith", "ask", f"What are your examples of {label}?", sid=session)
         ex.say("jarvis", "examples", f"{len(found)} examples of {label}", sid=session, examples=found)
         p("\n".join(found) if found else f"I have no examples of {label!r}.")
+        return 0
+    if op == "unlearn":
+        text = " ".join(args).strip()
+        if not text:
+            p("unlearn what?")
+            return 2
+        v = mentee.try_unlearn(text, why)
+        sid = session or ex.current()
+        ex.say("edith", "unlearn", f"{text!r} is wrong: let go of it", sid=sid, why=why)
+        ex.say("jarvis", "let-go" if v.accepted else "kept", v.reason, sid=sid, **v.as_dict())
+        if v.accepted:
+            ex.stage_unlearn(v.as_dict(), sid=sid)
+        p(f"{'LET GO' if v.accepted else 'KEPT'} {text!r}: {v.reason}")
         return 0
     if op == "dispute":
         try:

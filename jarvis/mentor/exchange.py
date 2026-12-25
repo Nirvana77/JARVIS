@@ -6,6 +6,7 @@ Under ``<data>/mentor/``:
   ``{"who": "edith"|"jarvis", "kind": ..., "text": ..., "data": {...}, "ts"}``
 - ``lessons.jsonl``: the lessons JARVIS accepted, *staged*: not in any
   corpus until the owner applies them
+- ``unlearn.jsonl``: learned phrasings JARVIS agreed to let go of, staged
 - ``disputes.jsonl``: past turns Edith showed were JARVIS's mistakes
 - ``edith-notes.md``: what Edith learned about JARVIS, read by her at the
   start of every session (her memory between sessions)
@@ -72,6 +73,20 @@ class Exchange:
                  "ts": self._clock().isoformat(timespec="seconds")}
         with (self.dir / "lessons.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    def stage_unlearn(self, verdict: dict, sid: str | None = None) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        entry = {**verdict, "session": sid or self.current(), "status": "staged",
+                 "ts": self._clock().isoformat(timespec="seconds")}
+        with (self.dir / "unlearn.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    def unlearned(self) -> list[dict]:
+        try:
+            lines = (self.dir / "unlearn.jsonl").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        return [json.loads(l) for l in lines if l.strip()]
 
     def staged(self) -> list[dict]:
         try:

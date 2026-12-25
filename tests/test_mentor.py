@@ -411,7 +411,101 @@ def test_the_report_for_the_owner(tmp_config):
     _run(tmp_config, "tell", "recall has polluted phrasings")
     _run(tmp_config, "remember", "dispute first, then teach")
     _, text = _run(tmp_config, "report")
-    for must in ("1 session(s), 1 lesson(s) staged, 1 past turn(s) disputed", "'shut the computer down' => pc",
+    for must in ("1 session(s), 1 lesson(s) staged, 0 learned phrasing(s) to drop, 1 past turn(s) disputed", "'shut the computer down' => pc",
                  "'Start the music.' is clock (open_app was wrong)", "recall has polluted phrasings",
                  "1 accepted, 0 rejected, 1 disputed", "dispute first, then teach"):
         assert must in text, must
+
+
+# -- unlearning (after session 3) ---------------------------------------------------------
+
+LEARNED_CORPUS = CORPUS + [Example("what does edith keep doing", "clock", "learned")]
+
+
+def unlearn_mentee(after):
+    trained = []
+
+    def load(_o):
+        return FakeClf({"what time is it": ("clock", 0.95), "flip a coin": ("flip_a_coin", 0.9),
+                        "turn off my pc": ("pc", 0.9), **after(trained[-1])})
+    m = Mentee(FakeClf({"what time is it": ("clock", 0.95), "flip a coin": ("flip_a_coin", 0.9),
+                        "turn off my pc": ("pc", 0.9), "what does edith keep doing": ("clock", 0.6)}),
+               LEARNED_CORPUS, [("what time is it", "clock"), ("flip a coin", "flip_a_coin")],
+               train=lambda ex, out: trained.append([e.text for e in ex]), load=load)
+    m.trained = trained
+    return m
+
+
+def test_a_wrong_learned_phrasing_is_let_go():
+    def after(corpus):
+        gone = "what does edith keep doing" not in corpus
+        return {"what does edith keep doing": ("unknown", 0.2) if gone else ("clock", 0.6)}
+    m = unlearn_mentee(after)
+    v = m.try_unlearn("what does edith keep doing", why="it asks about Edith")  # the fake matches exactly
+    assert v.accepted, v.reason
+    assert v.before == ("clock", 0.6) and v.after == ("unknown", 0.2)
+    assert m.unlearned == set()  # only staged: the CLI keeps it
+
+
+def test_letting_go_that_costs_something_is_refused():
+    def after(corpus):
+        return {"what time is it": ("unknown", 0.3)} if "what does edith keep doing" not in corpus else {}
+    v = unlearn_mentee(after).try_unlearn("what does edith keep doing")
+    assert not v.accepted and "would cost me" in v.reason
+
+
+def test_only_what_was_learned_from_use_can_go():
+    m = unlearn_mentee(lambda c: {})
+    assert "not one of my examples" in m.try_unlearn("never heard of it").reason
+    v = m.try_unlearn("flip a coin")
+    assert not v.accepted and "owner's own code" in v.reason
+
+
+def test_cli_unlearn_is_staged_left_out_of_later_candidates_and_reported(tmp_config):
+    def after(corpus):
+        return {"what does edith keep doing": ("unknown", 0.2)} if "what does edith keep doing" not in corpus else {}
+    m = unlearn_mentee(after)
+    _run(tmp_config, "start")
+    code, text = _run(tmp_config, "unlearn", "what does edith keep doing", mentee=m, why="about Edith")
+    assert code == 0 and text.startswith("LET GO")
+    ex = Exchange(cli.mentor_dir(tmp_config))
+    assert ex.unlearned()[0]["text"] == "what does edith keep doing"
+    assert [t["kind"] for t in ex.turns()][-2:] == ["unlearn", "let-go"]
+    m.unlearned = {"what does edith keep doing"}
+    m.try_lessons([Lesson("shut the computer down", "pc")])
+    assert all("what does edith keep doing" not in c for c in m.trained[-1:])
+    _, report = _run(tmp_config, "report")
+    assert "1 learned phrasing(s) to drop" in report and "under clock" in report
+
+
+class EdgeClf(FakeClf):
+    """'start the music' decided by a hair."""
+
+    def explain(self, text):
+        label, conf = self.predict(text)
+        second = conf - 0.002 if text.lower() == "start the music" else 0.05
+        return Prediction(label, conf, [(label, conf), ("open_app", second)], 0.7)
+
+
+def test_a_probe_on_the_edge_does_not_block():
+    before = {"what time is it": ("clock", 0.95), "start the music": ("music", 0.407)}
+    trained = []
+
+    def load(_o):
+        t = trained[-1]
+        flipped = {"start the music": ("open_app", 0.41)} if any("x" in s for s in t) else {}
+        return EdgeClf({**before, "shut it x": ("pc", 0.8), **flipped})
+    m = Mentee(EdgeClf(before), CORPUS, [("what time is it", "clock"), ("start the music", "music")],
+               train=lambda ex, out: trained.append([e.text for e in ex if e.source == "mentor"]), load=load)
+    v, = m.try_lessons([Lesson("shut it x", "pc")])
+    assert v.accepted, v.reason
+    assert m.on_edge() == ["start the music"]
+
+
+def test_once_let_go_it_can_be_taught_as_the_right_skill():
+    m = unlearn_mentee(lambda c: {"what does edith keep doing": ("pc", 0.8)})
+    v, = m.try_lessons([Lesson("what does edith keep doing", "pc")])
+    assert "but of clock" in v.reason
+    m.unlearned = {"what does edith keep doing"}
+    v, = m.try_lessons([Lesson("what does edith keep doing", "pc")])
+    assert v.accepted, v.reason
