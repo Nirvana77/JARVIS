@@ -18,6 +18,7 @@ _VERB_PREFIXES: dict[str, list[str]] = {
         "search for",
         "search",
         "look up",
+        "look out",  # Whisper's "look up" (2026-12-26): only reached once the classifier said search
         "google",
         "find",
         "tell me about",
