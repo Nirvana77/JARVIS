@@ -81,6 +81,15 @@ _OFF = re.compile(r"\b(?:off|shut\s*down|shutdown|power\s*down)\b", re.IGNORECAS
 _ON = re.compile(r"\b(?:on|wake|boot|start|power\s*up|start\s*up)\b", re.IGNORECASE)
 
 
+#: A sentence about learning or how to (2026-12-28: "Learn with Edith how to
+#: fix the PC and turn it back on and off again" shut the PC down): never a
+#: switch, whatever the classifier said.
+_LEARNING = re.compile(
+    r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:please\s+)?"
+    r"(?:learn|teach|figure\s+out|work\s+out|find\s+out|how\s+(?:do|can|would|should)\s+(?:i|you|we)|how\s+to)\b",
+    re.IGNORECASE)
+
+
 def wanted(text: str) -> str | None:
     """"restart", "off", "on", "status", or None when the sentence says none."""
     text = (text or "").strip()
@@ -156,6 +165,9 @@ def _post(http, url, headers, body):
 def run(ctx, command: str = "", **_params) -> str:
     if not names_pc(command):
         return "I only switch your PC when you name it, sir."
+    if _LEARNING.match(command or ""):
+        return ("That sounds like something to learn rather than do, sir: "
+                "say \"ask Edith to learn how to …\", or tell me plainly to turn it off, on or restart it.")
     want = wanted(command)
     if want is None:
         return "Off, on, or restart your PC, sir?"

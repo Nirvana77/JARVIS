@@ -14,7 +14,11 @@ place so they can be read and tested without a sound card:
   close on that a moment before the detector fires).
 - Follow-ups go without the wake word while the gate is open: for
   ``follow_s`` after the wake word or after JARVIS's last answer, and for as
-  long as a sentence that started inside that window lasts. **Only JARVIS
+  long as a sentence that started inside that window lasts. The end of the
+  first sentence after the wake (the one it was said in, or the command after
+  a "Hey Jarvis" said alone) starts ``follow_s`` again; no later sentence's
+  does (2026-12-28: narration with no 8 s pause in it held the gate open for
+  two minutes after a false wake). **Only JARVIS
   speaking restarts it, never the room talking**: measured in the M11 dry-run,
   a window that every sent segment restarted let overheard conversation hold
   it open, and the brain answered that. JARVIS's answer reopens it if it
@@ -73,6 +77,8 @@ class WakeGate:
         self._quiet_after = 0.0   # no new wake before this (the same word scoring on)
         self._speaking = False
         self._hold = False        # speech that began (or woke) with the gate open
+        self._extend = False      # the next held sentence's end restarts follow_s
+        self._ended_held = False  # a held sentence just ended: its segment goes
         self._mark = False        # the next segment sent is the one the wake was in
         self._late = None         # (segment, closed at) held back in case a wake follows
         self._last_sent = float("-inf")
@@ -97,6 +103,7 @@ class WakeGate:
         self._quiet_after = now + self.refractory_s
         self._open_until = max(self._open_until, now + self.follow_s)
         self._hold = self._speaking  # woke mid-sentence: the sentence is in
+        self._extend = True
         self._mark = True
         reset = getattr(self.scorer, "reset", None)
         if reset is not None:
@@ -117,9 +124,12 @@ class WakeGate:
         if on and not self._speaking:
             self._hold = now < self._open_until
         elif self._speaking and not on:
-            if self._hold:
-                # The sentence just ended: the follow-up window counts from here.
+            self._ended_held = self._hold
+            if self._hold and self._extend:
+                # The wake's sentence just ended: the follow-up window counts
+                # from here. Only that one: later sentences add nothing.
                 self._open_until = max(self._open_until, now + self.follow_s)
+                self._extend = False
             self._hold = False
         self._speaking = on
 
@@ -127,7 +137,8 @@ class WakeGate:
         """A segment closed. True if it may be sent; otherwise it is kept for
         ``late_s`` in case the wake word fires just after, then forgotten."""
         now = self.clock()
-        if self.open:
+        ended_held, self._ended_held = self._ended_held, False
+        if self.open or ended_held:
             # Deliberately no extension here: the room talking does not keep
             # the gate open, only JARVIS answering does (activity()).
             self._last_sent = now
@@ -168,6 +179,8 @@ class WakeGate:
         """The brain's conversation is over."""
         self._open_until = 0.0
         self._hold = False
+        self._extend = False
+        self._ended_held = False
         self._mark = False
         self._late = None
         self._last_sent = float("-inf")

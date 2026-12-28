@@ -31,6 +31,12 @@ PC = "restart or shut down or wake up my PC using the Home Assistant"
     ("Give Edith the job of turning off my PC", "turning off my PC"),
     ("Hand it to Edith: turn off my PC", "turn off my PC"),
     ("Let Edith figure out how to turn off my PC", "turn off my PC"),
+    # 2026-12-28, the Voice PE: went to the pc skill, which shut the PC down
+    ("Learn with Edith how to fix the PC and turn it back on and off again.",
+     "fix the PC and turn it back on and off again"),
+    ("Learn together with Edith how to restart my PC", "restart my PC"),
+    ("With Edith, learn how to restart my PC", "restart my PC"),
+    ("Work out with Edith how to restart my PC", "restart my PC"),
 ])
 def test_a_task_for_edith_is_understood(text, task):
     assert _task_asked(text, "Edith") == task
