@@ -137,6 +137,21 @@ def test_neither_on_off_nor_restart_asks(home_config, tmp_path, monkeypatch):
     assert "off" in line.lower() and "restart" in line.lower()
 
 
+@pytest.mark.parametrize("text", [
+    "Learn with Edith how to fix the PC and turn it back on and off again",  # 2026-12-28
+    "learn how to turn off my PC",
+    "teach yourself to restart my PC",
+    "how do I turn off my PC",
+])
+def test_a_sentence_about_learning_switches_nothing(home_config, tmp_path, monkeypatch, text):
+    """2026-12-28, the Voice PE: a request to learn about the PC reached this
+    skill and shut the PC down."""
+    ha = FakeHA(house("on"))
+    line = _run(monkeypatch, home_config, tmp_path, ha, text)
+    assert ha.calls == [] and ha.created == []
+    assert "sir" in line.lower()
+
+
 # --- off / on ---------------------------------------------------------------
 
 def test_turn_off_switches_the_pc_off(home_config, tmp_path, monkeypatch):

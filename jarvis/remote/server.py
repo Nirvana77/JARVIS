@@ -1688,6 +1688,9 @@ class RemoteServer:
         if woke and routed.kind == "dropped":
             log.info("woke on %s but not addressed (a false wake?): %r",
                      connection.device_id, text)
+            # Tell the edge, so its gate closes now rather than sending what
+            # the room says next (2026-12-28: two minutes of a video).
+            await connection.send(P.state("standby", session.mode, connection.mic_on))
 
         if routed.kind == "mode":
             await self._set_mode(session, routed.to)

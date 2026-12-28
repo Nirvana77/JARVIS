@@ -153,6 +153,42 @@ def test_the_room_talking_does_not_keep_the_gate_open():
     assert not gate.open
 
 
+def test_the_room_talking_sentence_after_sentence_does_not_hold_the_gate_open():
+    """2026-12-28: narration with no 8 s pause in it held the gate open for
+    two minutes after a false wake, because every sentence that started in the
+    window gave it follow_s more when it ended. Only the sentence the wake word
+    was in does; later ones go if they start in the window, and add nothing."""
+    gate, clock = make_gate(0.9, follow_s=8.0)
+    gate.speaking(True)
+    feed(gate, 1)            # woke mid-sentence
+    clock.advance(2.0)
+    gate.speaking(False)     # that sentence ends: 8 s from here
+    assert gate.admit("…the woke sentence…") is True
+    sent = []
+    for _ in range(6):
+        clock.advance(1.0)
+        gate.speaking(True)
+        clock.advance(3.0)
+        gate.speaking(False)
+        sent.append(gate.admit("…narration…"))
+    assert sent[:2] == [True, True], "what starts in the window still goes"
+    assert sent[-1] is False and not gate.open
+
+
+def test_after_a_wake_said_alone_the_command_still_gets_its_window():
+    """"Hey Jarvis." … "Turn off the PC." — the wake fired after the first
+    segment closed, so the command is the first sentence after it."""
+    gate, clock = make_gate(0.9, follow_s=8.0)
+    feed(gate, 1)
+    clock.advance(1.0)
+    gate.speaking(True)
+    clock.advance(2.0)
+    gate.speaking(False)
+    assert gate.admit("turn off the PC") is True
+    clock.advance(7.0)       # 10 s after the wake: the command's end still counts
+    assert gate.open
+
+
 def test_a_slow_answer_still_gets_its_follow_up_window():
     """A turn that takes longer than follow_s (the reasoner, a build) must not
     lose the follow-up: JARVIS answering what this gate sent reopens it."""
@@ -482,11 +518,32 @@ def _woke_segment_scenario(tmp_path, transcript):
                 await edge.send(P.speaking(False))
                 await edge.expect("heard")
                 rest = await edge.quiet(1.0)
+                scenario.rest = rest
                 return brain.registry.calls, [m for m in rest if m["type"] == "speech"]
         finally:
             await brain.stop()
 
-    return run(scenario())
+    result = run(scenario())
+    _woke_segment_scenario.rest = scenario.rest
+    return result
+
+
+def _standby_sent():
+    return any(m["type"] == "state" and m.get("value") == "standby"
+               for m in _woke_segment_scenario.rest)
+
+
+def test_a_false_wake_closes_the_edges_gate(tmp_path):
+    """2026-12-28: a video in the living room woke the edge, and its gate then
+    sent two minutes of the video's narration to be transcribed. The brain
+    knows it was not addressed: it tells the edge so, and the gate closes."""
+    _woke_segment_scenario(tmp_path, "Patrick is 60 years old. As a boy, he watched his city starve.")
+    assert _standby_sent()
+
+
+def test_a_real_wake_leaves_the_gate_open(tmp_path):
+    _woke_segment_scenario(tmp_path, "Hey Jarvis, search black holes")
+    assert not _standby_sent()
 
 
 def test_a_woke_segment_that_names_jarvis_is_a_turn(tmp_path):

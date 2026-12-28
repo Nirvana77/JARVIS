@@ -334,6 +334,10 @@ _TASK_FORMS = (
     r"(?:ask|tell|get)\s+{who}\s+to\s+(?P<task>.+)",
     r"(?:have|let|get)\s+{who}\s+(?P<task>(?:learn|figure\s+out|work\s+out|find\s+out|build|make)\s+.+)",
     r"{who}\s*[,:]?\s+(?P<task>(?:learn|figure\s+out|work\s+out|find\s+out)\s+.+)",
+    # "Learn with Edith how to fix the PC …" (2026-12-28, the Voice PE): went
+    # to the pc skill, which shut the PC down.
+    r"(?P<task>(?:learn|figure\s+out|work\s+out|find\s+out))\s+(?:together\s+)?with\s+{who}\s*[,:]?\s+(?P<how>how\s+to\s+.+)",
+    r"(?:together\s+)?with\s+{who}\s*[,:]?\s+(?P<task>(?:learn|figure\s+out|work\s+out|find\s+out)\s+.+)",
     r"(?:hand|pass|give|send)\s+(?:it|this|that)\s+(?:over\s+)?to\s+{who}\s*[,:]\s*(?P<task>.+)",
 )
 _TASK_LEAD = re.compile(
@@ -353,7 +357,8 @@ def _task_asked(text: str, name: str) -> str | None:
     for form in _TASK_FORMS:
         m = re.fullmatch(form.format(who=who), body, re.IGNORECASE)
         if m:
-            task = _TASK_LEAD.sub("", m.group("task").strip()).strip().rstrip(",").strip()
+            task = m.groupdict().get("how") or m.group("task")
+            task = _TASK_LEAD.sub("", task.strip()).strip().rstrip(",").strip()
             return task if len(task.split()) >= 2 else None
     return None
 
