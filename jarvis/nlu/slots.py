@@ -17,7 +17,10 @@ _VERB_PREFIXES: dict[str, list[str]] = {
     "search": [
         "search for",
         "search",
+        "look up at",  # before "look up", or the query keeps "at"
         "look up",
+        "look out",  # Whisper's "look up" (2026-12-26): only reached once the classifier said search
+        "look at",  # likewise
         "google",
         "find",
         "tell me about",

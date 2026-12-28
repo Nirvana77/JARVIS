@@ -52,6 +52,10 @@ def test_corpus_sqlite_roundtrip(tmp_path):
         ("search", "search black holes", {"query": "black holes"}),
         ("search", "hey jarvis look up the speed of light", {"query": "the speed of light"}),
         ("search", "tell me about neptune please", {"query": "neptune"}),
+        # Whisper hears "look up" as "look out" (2026-12-26, the Voice PE)
+        ("search", "Look out the non-emergency number.", {"query": "the non-emergency number"}),
+    ("search", "Look at the non-emergency number.", {"query": "the non-emergency number"}),
+    ("search", "Look up at the non-emergency number in Sweden.", {"query": "the non-emergency number in Sweden"}),
         ("play", "play some lofi", {"query": "some lofi"}),
         ("open_app", "open github for me", {"app": "github"}),
         ("note", "note that the wifi code is 1234", {"text": "the wifi code is 1234"}),
