@@ -86,6 +86,17 @@ def build_bridge(config) -> BridgeClient | None:
     return BridgeClient(cc.url, config.bridge_token, name=cc.name)
 
 
+def build_progress_reader(config) -> BridgeClient | None:
+    """A client only for "what is Edith doing?": the bridge's url and token,
+    whether or not ``[claude_code] enabled``. The brain that leaves it off
+    (both would follow the same session) can still ask how a session is
+    getting on; it never starts or follows one with this."""
+    cc = config.claude_code
+    if not (cc.url and config.bridge_token):
+        return None
+    return BridgeClient(cc.url, config.bridge_token, name=cc.name)
+
+
 class HandoverState:
     """``data/learning/handover.json``: per open job, the last event passed
     on and the device it was asked from. Written atomically; ``data/`` is

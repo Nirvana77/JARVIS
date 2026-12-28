@@ -295,6 +295,8 @@ poll_s = 10
 # questions are asked in the room you asked from, and it merges into develop
 # and pushes itself when its tests pass. Token: JARVIS_BRIDGE_TOKEN in .env.
 # Turn it on in ONE brain (the pod): both would follow the same session.
+# The other brain keeps enabled = false but may still set url and name: then
+# it answers "what is Edith doing?" from the bridge, and starts nothing.
 enabled = false
 url = ""                     # e.g. http://192.168.0.10:8767
 name = "Claude Code"         # what JARVIS calls it: "Edith", say ("Edith has a question, sir: …")
