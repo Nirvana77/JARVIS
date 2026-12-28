@@ -304,7 +304,8 @@ def _learn_asked(text: str) -> str | None:
 _PROGRESS_FORMS = (
     r"how(?:'s|\s+is|\s+are)\s+{who}\s+(?:doing|getting\s+on|coming\s+along|going|progressing|"
     r"getting\s+along)",
-    r"what(?:'s|\s+is)\s+{who}\s+(?:doing|up\s+to|working\s+on)",
+    r"what(?:'s|\s+is)\s+{who}\s+(?:doing|up\s+to|working\s+on|busy\s+with)",
+    r"(?:tell\s+me\s+)?what\s+{who}\s+is\s+(?:doing|up\s+to|working\s+on|busy\s+with)",
     r"(?:any\s+)?(?:news|word|update)s?\s+(?:from|on)\s+{who}",
     r"how\s+far\s+(?:along\s+)?is\s+{who}",
     r"check\s+(?:on|in\s+(?:on|with))\s+{who}",
@@ -321,7 +322,7 @@ def _progress_asked(text: str, name: str) -> bool:
     who = "(?:" + "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in sorted(names, key=len, reverse=True)) + ")"
     body = text.strip().rstrip(".!?").strip()
     body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
-    return any(re.fullmatch(form.format(who=who) + r"(?:\s+(?:now|so\s+far|today|then|yet))?", body, re.IGNORECASE)
+    return any(re.fullmatch(form.format(who=who) + r"(?:\s+(?:now|right\s+now|at\s+the\s+moment|so\s+far|today|then|yet))?", body, re.IGNORECASE)
                for form in _PROGRESS_FORMS)
 
 
@@ -500,6 +501,7 @@ class Orchestrator:
         learning: Learning | None = None,
         publisher=None,
         handover=None,
+        helper=None,
     ) -> None:
         self.config = config
         #: False under `serve`: the brain is a server, and "shut down" said to
@@ -560,6 +562,9 @@ class Orchestrator:
         #: M12: the Claude bridge client (None: declines stay declines), what
         #: was passed on of each job, and the task following each
         self.handover = handover
+        #: the bridge for "what is Edith doing?" only, on a brain that does
+        #: not hand over (``[claude_code]`` off, url and token set)
+        self.helper = helper
         self.handover_state = _handover.HandoverState(config.learning_dir / "handover.json")
         self._handovers: dict[str, asyncio.Task] = {}
         self._last_job: asyncio.Task | None = None
@@ -2875,19 +2880,22 @@ class Orchestrator:
 
     def _helper_name(self) -> str:
         """What JARVIS calls Claude Code: ``[claude_code] name``, e.g. "Edith"."""
-        named = getattr(self.handover, "name", "") or getattr(
-            getattr(self.config, "claude_code", None), "name", "")
-        return str(named or "").strip() or "Claude Code"
+        for source in (self.handover, self.helper, getattr(self.config, "claude_code", None)):
+            name = str(getattr(source, "name", "") or "").strip()
+            if name:
+                return name
+        return "Claude Code"
 
     async def _claude_progress(self, text: str) -> None:
         """"How is Edith getting on?": what the bridge knows of the running
         session (or the last one today), said in a few sentences."""
         name = self._helper_name()
-        if self.handover is None:
+        bridge = self.handover or self.helper
+        if bridge is None:
             await self._speak(self._named_line("claude_unplugged", "{name} is not connected to me, sir."))
             return
         try:
-            job = await asyncio.to_thread(self.handover.progress)
+            job = await asyncio.to_thread(bridge.progress)
         except _handover.HandoverUnavailable as exc:
             log.warning("progress of Claude Code: %s", exc)
             await self._speak(self._named_line("claude_unreachable", "I can't reach {name} just now, sir."))

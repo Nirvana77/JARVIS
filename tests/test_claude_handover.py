@@ -594,3 +594,64 @@ def test_progress_of_a_cancelled_job(rig):
            "last": "The owner cancelled it.", "waiting": False, "blocked": "", "work": {}}
     said = _progress(rig, ProgressBridge(job), name="Edith")
     assert said == "You stopped Edith learning to check your calendar 2 minutes ago, sir."
+
+# -- "what is Edith doing?" on the brain that does not hand over -------------------------------
+# 2026-12-18: the owner asked "What is Edith doing?" of the dev brain (HAProxy
+# sends the watch there whenever it runs). [claude_code] is on in the pod
+# only, so the dev brain had no bridge, called the helper "Claude Code", did
+# not recognise the name, and took the question for something to learn.
+
+def _named_config(o, **cc):
+    import dataclasses
+    o.config = dataclasses.replace(o.config, claude_code=dataclasses.replace(o.config.claude_code, **cc))
+    return o
+
+
+def test_what_is_edith_doing_in_every_way_the_owner_says_it():
+    from jarvis.core.orchestrator import _progress_asked
+
+    for text in ("What is Edith doing?", "Tell me what Edith is up to", "What's Edith working on",
+                 "tell me what Edith is doing", "what Edith is up to", "what is Edith busy with",
+                 "what's Edith up to right now", "Jarvis, what is Edith doing at the moment"):
+        assert _progress_asked(text, "Edith"), text
+    for text in ("tell me what the weather is up to", "what is the cat doing", "tell me a joke"):
+        assert not _progress_asked(text, "Edith"), text
+
+
+def test_the_name_is_known_without_a_bridge_to_hand_over_to(rig):
+    o = _named_config(setup(rig, None), name="Edith")
+    o.handover = None
+    o.helper = None
+    _real_lines(o)
+    asyncio.run(o.handle("unknown", "What is Edith doing?", 0.1))
+    said = rig.voice.spoken[-1]
+    assert "Edith" in said and "not connected" in said.lower(), said
+    assert not o._jobs  # not taken for something to learn
+
+
+def test_a_brain_that_does_not_hand_over_can_still_ask_the_bridge(rig):
+    """The dev brain leaves [claude_code] off (both would follow the same
+    session), but with the bridge's url and token it can still read progress."""
+    o = _named_config(setup(rig, None), name="Edith")
+    o.handover = None
+    o.helper = ProgressBridge(dict(RUNNING), name="Edith")
+    asyncio.run(o.handle("unknown", "Tell me what Edith is up to", 0.1))
+    assert rig.voice.spoken[-1].startswith("Edith is still learning"), rig.voice.spoken[-1]
+
+
+def test_the_progress_reader_needs_no_enabled(tmp_path, monkeypatch):
+    from jarvis import config as cfg
+    from jarvis.factory.handover import build_bridge, build_progress_reader
+
+    monkeypatch.setenv("JARVIS_BRIDGE_TOKEN", "t")
+    p = tmp_path / "config.toml"
+    p.write_text('[claude_code]\nenabled = false\nurl = "http://h:1"\nname = "Edith"\n')
+    c = cfg.load_config(p)
+    assert build_bridge(c) is None
+    reader = build_progress_reader(c)
+    assert reader is not None and reader.name == "Edith"
+    p.write_text('[claude_code]\nenabled = false\nname = "Edith"\n')
+    assert build_progress_reader(cfg.load_config(p)) is None
+    monkeypatch.setenv("JARVIS_BRIDGE_TOKEN", "")  # set, so .env cannot fill it in
+    p.write_text('[claude_code]\nurl = "http://h:1"\n')
+    assert build_progress_reader(cfg.load_config(p)) is None
