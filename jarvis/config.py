@@ -498,6 +498,9 @@ class HomeConfig:
     #: the `pc` skill: the switch that is the desktop PC (on = Wake-on-LAN, off =
     #: its shutdown command); "" = the switch whose name says PC or computer
     pc: str = ""
+    #: the `tv` skill: what switches the TV; "" = the `remote.*` named TV, else a
+    #: media player that is a TV and can be turned both on and off
+    tv: str = ""
     announce_volume: int = 60
     poll_s: float = 10.0
 
@@ -804,6 +807,7 @@ def _home_config(raw: dict) -> HomeConfig:
         room_speakers=_room_speakers(raw.get("room_speakers", {})),
         music_players=_room_speakers(raw.get("music_players", {})),
         pc=str(raw.get("pc", d.pc)),
+        tv=str(raw.get("tv", d.tv)),
         announce_volume=min(100, max(1, int(raw.get("announce_volume", d.announce_volume)))),
         poll_s=max(1.0, float(raw.get("poll_s", d.poll_s))),
     )

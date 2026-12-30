@@ -198,6 +198,21 @@ def test_pc_takes_the_pc_requests_and_not_the_lights_or_music(trained_with_built
         assert clf.predict(text)[0] == "music", text
 
 
+def test_tv_takes_the_tv_requests_and_nothing_else(trained_with_builtins):
+    """2026-12-30: "learn how to turn on and off the TV"."""
+    clf = trained_with_builtins
+    for text in ("turn on the tv", "Turn off the TV.", "turn the television off", "switch on the tv",
+                 "turn on and off the TV", "turn the tv back on", "is the tv on",
+                 "can you turn off the TV please", "tv off"):
+        label, conf = clf.predict(text)
+        assert label == "tv", f"{text!r} -> {label} ({conf:.2f})"
+    for text, other in {"turn off the lights": "lights", "lights on": "lights",
+                        "turn off the bedroom light": "lights", "turn off the music": "music",
+                        "turn off my pc": "pc", "turn on my computer": "pc", "is my pc on": "pc",
+                        "play some jazz in the bedroom": "play"}.items():
+        assert clf.predict(text)[0] == other, text
+
+
 def test_play_takes_what_was_said_on_the_voice_pe(trained_with_builtins):
     """2026-12-20: both reached `play`, whose browser played nothing. They
     still must, now that it plays through Music Assistant; and resuming the

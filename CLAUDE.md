@@ -579,6 +579,17 @@ script `script.restart_<switch>` (off, wait until it is down, 30 s, on), which
 the skill writes through HA's config API the first time, so the turn never
 waits for the reboot. It switches nothing unless the sentence names the PC.
 
+### The TV (`tv`)
+
+"Turn on the TV" / "turn off the TV" / "is the TV on?" is a builtin like
+`pc`: it switches `[home] tv`, else Home Assistant's `remote.*` whose name
+says TV (the "Android TV Remote" integration, paired once with the code the
+TV shows), else a TV `media_player` that can be turned both on and off. Music
+Assistant's and Cast's entities for the same TV cannot switch it on and are
+never used. It reads the state first (the power key is a toggle), and "turn
+on and off the TV" makes JARVIS ask "On or off, sir?". It switches nothing
+unless the sentence names the TV.
+
 ### Playing music (`play`)
 
 "Play my Gameing playlist" plays through Home Assistant's Music Assistant:
