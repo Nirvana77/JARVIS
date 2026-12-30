@@ -415,3 +415,19 @@ watch; not the Voice PE's doing. The rewrite keeps every content word, so the
 fact check in `jarvis/core/voice.py` passes it. Either the factory should
 write learned skills in voice (it is meant to: `claude_client.VoiceGuide`) or
 the rewrite should be told a one-word answer needs no address.
+
+## 26. A question of Edith's waits in the room it was asked from, even when the owner has left it
+
+Found 2026-12-30 (the `tv` job). "Tell Edith to learn how to turn on and off
+the TV" was said to the Voice PE in the bedroom; 14 s later the owner was
+talking to JARVIS in the living room. Edith's first question reached the brain
+in under a minute and was never asked: `_safe_point` asks a decision only when
+its `origin` is the device in session (`_here(decision.origin)`), and the Voice
+PE has no session until somebody speaks to it. Her `tell` and `reply` lines go
+through `_queue_notice` and wait the same way.
+
+The room the owner last spoke in is already known (`RemoteServer.owner_room`,
+M11 part D), and an announcement can be made there with the answer heard
+without the name. Probably: a question or line of Edith's follows the owner to
+that room once its own has been silent for a while. To decide first: how long
+that is, and whether she may speak up in a room unprompted.
