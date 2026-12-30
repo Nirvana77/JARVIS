@@ -588,7 +588,10 @@ TV shows), else a TV `media_player` that can be turned both on and off. Music
 Assistant's and Cast's entities for the same TV cannot switch it on and are
 never used. It reads the state first (the power key is a toggle), and "turn
 on and off the TV" makes JARVIS ask "On or off, sir?". It switches nothing
-unless the sentence names the TV.
+unless the sentence names the TV. Some 15 s after it is switched off the TV
+leaves the network and its remote is `unavailable`: with `[home] tv_mac`
+that counts as off, and turning it on sends a Wake-on-LAN packet through Home
+Assistant.
 
 ### Playing music (`play`)
 

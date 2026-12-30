@@ -210,6 +210,32 @@ def test_an_unavailable_tv(home_config, tmp_path, monkeypatch):
     assert ha.calls == [] and "can't reach the tv" in line.lower()
 
 
+MAC = "02:00:00:00:00:01"
+
+
+@pytest.mark.parametrize("text,calls,words", [
+    ("turn on the tv", [("wake_on_lan/send_magic_packet", {"mac": MAC})], "turning the tv on"),
+    ("turn off the tv", [], "already off"),
+    ("is the tv on?", [], "is off"),
+])
+def test_a_tv_asleep_off_the_network_is_off_and_is_woken(home_config, tmp_path, monkeypatch,
+                                                          text, calls, words):
+    """2026-12-30, live: 15 s after it is switched off the TV leaves the
+    network, its remote is unavailable, and only a Wake-on-LAN packet turns
+    it on."""
+    cfg = replace(home_config, home=replace(home_config.home, tv_mac=MAC))
+    ha = FakeHA(house("unavailable"))
+    line = _run(monkeypatch, cfg, tmp_path, ha, text)
+    assert ha.calls == calls and words in line.lower()
+
+
+def test_a_tv_on_the_network_is_not_sent_a_packet(home_config, tmp_path, monkeypatch):
+    cfg = replace(home_config, home=replace(home_config.home, tv_mac=MAC))
+    ha = FakeHA(house("off"))
+    _run(monkeypatch, cfg, tmp_path, ha, "turn on the tv")
+    assert ha.calls == [("remote/turn_on", {"entity_id": REMOTE})]
+
+
 # --- the plumbing -----------------------------------------------------------
 
 def test_no_home_assistant_configured(home_config, tmp_path, monkeypatch):
@@ -234,7 +260,8 @@ def test_unreachable_refused_and_no_token_said(home_config, tmp_path, monkeypatc
 def test_slot_is_the_whole_sentence_and_the_key_is_read():
     assert slots.extract("tv", "jarvis turn off the tv") == {"command": "turn off the tv"}
     assert _home_config({"tv": "remote.tv"}).tv == "remote.tv"
-    assert _home_config({}).tv == ""
+    assert _home_config({"tv_mac": MAC}).tv_mac == MAC
+    assert _home_config({}).tv == "" == _home_config({}).tv_mac
 
 
 def test_leaves_no_thread_behind(home_config, tmp_path, monkeypatch):
