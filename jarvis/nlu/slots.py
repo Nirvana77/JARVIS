@@ -118,6 +118,8 @@ _SLOT_KEY: dict[str, str] = {
     "music": "command",
     # the whole sentence; the skill reads "off", "on" or "restart" from it
     "pc": "command",
+    # the whole sentence; the skill reads "on" or "off" from it
+    "tv": "command",
 }
 
 _TRAILING_NOTE = re.compile(r"\s+notes?$", re.IGNORECASE)
