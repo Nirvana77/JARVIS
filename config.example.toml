@@ -289,6 +289,11 @@ pc = ""                      # e.g. "switch.desktop_pc"; "" = the switch named P
 # For an Android/Google TV it is the remote that Home Assistant's "Android TV
 # Remote" integration makes (paired once, with the code the TV shows).
 tv = ""                      # e.g. "remote.smart_tv_pro"; "" = the remote named TV, else a TV that switches
+# Some TVs leave the network soon after they are switched off, and Home
+# Assistant then has them as unavailable. With the TV's MAC address (the
+# router's list has it), "unavailable" is taken as off, and "turn on the TV"
+# sends a Wake-on-LAN packet through Home Assistant's wake_on_lan.
+tv_mac = ""                  # e.g. "02:00:00:00:00:01"
 announce_volume = 60
 poll_s = 10
 

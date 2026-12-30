@@ -15,6 +15,11 @@ Android TV is switched with its power key, a toggle. "Is the TV on?" is
 answered from the state. "Turn on and off the TV" says both, so JARVIS asks
 which (``question`` / ``answered``).
 
+Some 15 seconds after it is switched off the TV leaves the network and its
+remote is ``unavailable``. With ``[home] tv_mac`` that is taken as off, and
+"turn on the TV" sends a Wake-on-LAN packet through Home Assistant, which
+turned the owner's on within a second.
+
 **It switches nothing unless the sentence names the TV**, and nothing for a
 sentence about learning how to, as ``pc``. Like ``lights`` it uses ``[home]
 url`` and ``HA_TOKEN``; errors are logged by type, never with the token.
@@ -160,16 +165,20 @@ def run(ctx, command: str = "", **_params) -> str:
         tv = find_tv(r.json(), ctx.config.home.tv)
         if tv is None:
             return "Home Assistant has no TV I can switch, sir."
-        if tv.get("state") in ("unavailable", "unknown", None):
+        mac = ctx.config.home.tv_mac
+        asleep = tv.get("state") in ("unavailable", "unknown", None)
+        if asleep and not mac:
             return "Home Assistant can't reach the TV, sir."
-        now = "on" if is_on(tv) else "off"
+        now = "on" if not asleep and is_on(tv) else "off"
         if want == "status":
             return f"The TV is {now}, sir."
         if want == now:
             return f"The TV is already {now}, sir."
         entity = tv["entity_id"]
-        r = http.post(f"{url}/api/services/{entity.split('.', 1)[0]}/turn_{want}", headers=headers,
-                      json={"entity_id": entity}, timeout=_TIMEOUT)
+        service, body = f"{entity.split('.', 1)[0]}/turn_{want}", {"entity_id": entity}
+        if asleep:
+            service, body = "wake_on_lan/send_magic_packet", {"mac": mac}
+        r = http.post(f"{url}/api/services/{service}", headers=headers, json=body, timeout=_TIMEOUT)
         if r.status_code in (401, 403):
             return "Home Assistant refused me, sir."
         r.raise_for_status()
