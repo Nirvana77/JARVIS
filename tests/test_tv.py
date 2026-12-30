@@ -81,7 +81,7 @@ def house(state="on"):
 
 @pytest.fixture
 def home_config(config):
-    return replace(config, home=replace(config.home, url="http://ha.test:8123/", tv=""),
+    return replace(config, home=replace(config.home, url="http://ha.test:8123/", tv="", tv_mac=""),
                    ha_token="t0k")
 
 
