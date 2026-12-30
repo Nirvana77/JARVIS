@@ -1713,7 +1713,8 @@ class RemoteServer:
         if routed.kind != "jarvis":
             return
 
-        if woke and not session.whole and not deferred and await self._satellite_awake():
+        if woke and not session.whole and not deferred and not self._keeps_wake(session, text) \
+                and await self._satellite_awake():
             # One "Hey Jarvis", the laptop and the Voice PE: the Voice PE
             # answers (2026-12-19, the owner in the bedroom). Its copy comes
             # later; this one waits for it.
@@ -2062,6 +2063,42 @@ class RemoteServer:
         """The connected devices that are rooms: not push-to-talk, which is
         something carried (the watch), not somewhere."""
         return [d for d, s in self.sessions.items() if s.mode != Mode.PUSHTOTALK]
+
+    def _keeps_wake(self, session: DeviceSession, text: str) -> bool:
+        """One "Hey Jarvis" the Voice PE heard too, and this room keeps it: the
+        owner last spoke here (or chose it), or is choosing a room now. Before
+        2026-12-30 the Voice PE always took it, so the laptop never could."""
+        from jarvis.core.orchestrator import _room_asked
+        return self.owner_room() == session.connection.device_id or _room_asked(text) is not None
+
+    def choose_room(self, room: str, here: str | None) -> str | None:
+        """The owner chose a room ("switch to the laptop"): it is the room they
+        are in from now on. ``room`` as said ("here", "laptop", "living room",
+        "bedroom", "voice pe"); ``here`` the device it was said to. The name to
+        say back, or None when no such room is connected."""
+        rooms = self.rooms()
+        whole = [d for d in rooms if self.sessions[d].whole]
+        edges = [d for d in rooms if not self.sessions[d].whole]
+        if room == "here":
+            chosen = here if here in rooms else None
+        elif room in ("voice pe", "bedroom"):
+            chosen = next(iter(whole), None)
+        else:
+            squashed = room.replace(" ", "")
+            chosen = next((d for d in edges if squashed in d.replace("-", "").replace("_", "")), None)
+            if chosen is None and room in ("laptop", "computer", "living room"):
+                chosen = next(iter(edges), None)
+        if chosen is None:
+            return None
+        self._heard[chosen] = self._now() + 0.001
+        log.info("the owner chose the room: %s", chosen)
+        return self._room_name(chosen)
+
+    def _room_name(self, device_id: str) -> str:
+        session = self.sessions.get(device_id)
+        if session is not None and session.whole:
+            return "Voice PE"
+        return re.sub(r"(?<=[a-z])(room)$", r" \1", device_id.replace("-", " ").replace("_", " "))
 
     def owner_room(self) -> str | None:
         """The room last spoken to, if that was within ``ROOM_STALE_S`` and it

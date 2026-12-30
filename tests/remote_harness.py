@@ -194,6 +194,7 @@ class Brain:
             intent_meta=intent_meta(),
         )
         self.link.attach(self.orchestrator)
+        self.orchestrator.rooms = self.server   # as app.run_server wires it
         self.ws_server = None
         self.task: asyncio.Task | None = None
 
