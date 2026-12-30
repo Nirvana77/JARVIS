@@ -215,6 +215,39 @@ class _Decision:
     #: the words of the clear answer ("Yes, and tell her to use Home
     #: Assistant"): what the owner added goes with the job
     words: str = ""
+    #: M12: when a free question was last said (monotonic). Said once, then
+    #: not again for ``_REASK_S`` (2026-12-30: said after every turn on the
+    #: Voice PE, which heard the TV, timed out, and asked it again for ever)
+    asked_at: float | None = None
+
+
+#: how long an unanswered question of Edith's waits before it is said again
+_REASK_S = 600.0
+#: what Whisper makes of a room with only the TV in it: no answer
+_MISHEARD_NOTHING = re.compile(r"\s*(?:thank\s+you|thanks|you|bye|\W*)[.!]?\s*", re.IGNORECASE)
+
+#: Her answer, with her name misheard or a word in front of it ("Can't Edith,
+#: yes." for "Tell Edith, yes.", 2026-12-30): only while she is waiting
+_LOOSE_NAMED = r"^(?:[\w']+\s+){{0,2}}?(?:the\s+)?(?:{who}|edit|edith's|eddie|edyth|eadie|edit's)\s*[,.:;]?\s+(?P<body>.+)$"
+_BARE_ANSWER = re.compile(
+    r"(?:(?:yes|no|yeah|yep|nope|nah|sure|okay|ok|fine|go\s+ahead|do\s+it|not\s+now|later|wait)"
+    r"(?:[\s,]+(?:sir|please|jarvis))*)", re.IGNORECASE)
+
+
+def _answer_for_her(text: str, name: str) -> str | None:
+    """The owner's answer to a question of Edith's that is waiting: her name
+    (or a mishearing of it) and the answer, or a bare yes/no. None if the
+    sentence is something else."""
+    who, body = _helper_body(text, name)
+    body = re.sub(r"^(?:please\s+)|(?:,?\s+please)$", "", body, flags=re.IGNORECASE).strip()
+    if _BARE_ANSWER.fullmatch(body.rstrip(",.!? ")):
+        return body.rstrip(",.!? ")
+    m = re.match(_LOOSE_NAMED.format(who=who), body, re.IGNORECASE)
+    if m:
+        answer = re.sub(r"^that\s+", "", m.group("body").strip().rstrip(",").strip(), flags=re.IGNORECASE)
+        if answer and (_BARE_ANSWER.fullmatch(answer.rstrip(",.!? ")) or len(answer.split()) >= 2):
+            return answer
+    return None
 
 
 #: The factory's numeric param types (``claude_client._CONTRACT``) in the
@@ -1234,6 +1267,8 @@ class Orchestrator:
     async def handle(self, label: str, text: str, confidence: float = 1.0) -> None:
         if not self.standby and _repeat_asked(text):
             await self._repeat()
+            return
+        if not self.standby and await self._answered_her(text):
             return
         if not self.standby and (room := _room_asked(text)) is not None:
             await self._choose_room(room)
@@ -2951,23 +2986,44 @@ class Orchestrator:
                 self._decisions.remove(decision)
 
     async def _ask_in_words(self, decision: _Decision, unprompted: bool) -> None:
-        """A free-text background question (M12): the words are the answer;
-        nothing heard is asked again, and after the third time sent empty."""
+        """A free-text background question (M12): the words are the answer.
+        Nothing heard leaves it waiting, unsaid for ``_REASK_S``: it is
+        answered by "tell Edith …" (or a bare yes) whenever the owner is
+        ready, and never sent empty (2026-12-30: every empty answer, the TV
+        heard on the Voice PE, asked it again, and the third was sent to her,
+        who asked again)."""
+        decision.asked_at = time.monotonic()
         try:
             answer = (await self._ask(decision.prompt)).strip()
         except _Cancelled:
             answer = ""
         self.state = "idle"
-        if not answer:
-            if unprompted:
-                return
-            decision.unclear += 1
-            if decision.unclear < _MAX_UNCLEAR_ANSWERS:
-                return
+        if not answer or _MISHEARD_NOTHING.fullmatch(answer):
+            return
         if not decision.future.done():
             decision.future.set_result(answer)
         for _ in range(3):
             await asyncio.sleep(0)
+
+    async def _answered_her(self, text: str) -> bool:
+        """A question of Edith's was said and waits: this sentence, if it is
+        an answer ("Tell Edith, yes.", "Can't Edith, yes.", "Yes."), goes to
+        her, and nothing else hears it."""
+        waiting = [d for d in self._decisions
+                   if d.free and d.asked_at is not None and not d.future.done() and self._here(d.origin)]
+        if not waiting:
+            return False
+        answer = _answer_for_her(text, self._helper_name())
+        if answer is None:
+            return False
+        self._note_path("handover")
+        log.info("an answer for Claude Code's question: %r", answer)
+        for decision in waiting:
+            decision.future.set_result(answer)
+        await self._speak(self._named_line("claude_answered", "I've given {name} your answer, sir."))
+        for _ in range(3):
+            await asyncio.sleep(0)
+        return True
 
     async def _ask_free(self, prompt: str) -> str:
         decision = _Decision(
@@ -3344,6 +3400,9 @@ class Orchestrator:
         for decision in list(self._decisions):
             if decision.future.done() or not self._here(decision.origin):
                 continue
+            if decision.free and decision.asked_at is not None \
+                    and time.monotonic() - decision.asked_at < _REASK_S:
+                continue  # said already: waits for "tell Edith …"
             if unprompted:
                 if decision.offered:
                     continue
@@ -3386,6 +3445,7 @@ class Orchestrator:
         device = self._listening_device()
         return device is not None and any(
             self._where(d.origin) == device and not d.offered and not d.future.done()
+            and not (d.free and d.asked_at is not None and time.monotonic() - d.asked_at < _REASK_S)
             for d in self._decisions
         )
 
