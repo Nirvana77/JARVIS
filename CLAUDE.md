@@ -517,6 +517,15 @@ job running, a task or message starts one that knows her last job that day
   misheard it), and "how is Edith getting on?" / "what is the status of
   Edith?" is caught by that name before the classifier (`_progress_asked`) and answered from the bridge's `GET /progress`;
   asking it again is never taken as "the last answer was wrong".
+  Her questions and words follow the owner (2026-12-30, known issue #26):
+  they are said in the room last spoken in (`RemoteServer.owner_room`), not
+  the room the job came from. "Tell Edith, yes.", "Respond to Edith with …"
+  are answers to her, punctuation and all.
+- **Choosing the room** (2026-12-30): "switch to the laptop / this room / the
+  Voice PE", "I'm in the living room" (`orchestrator._room_asked`,
+  `RemoteServer.choose_room`). The room last spoken in keeps a "Hey Jarvis"
+  that the laptop and the Voice PE both heard (`_keeps_wake`); before, the
+  Voice PE always took it.
 - **The sandbox gets no secrets.** `factory.sandbox.sandbox_env` is a short
   allowlist plus `JARVIS_SANDBOX=1`, under which `jarvis.config` does not read
   `.env`. Never pass the brain's environment to sandboxed code: on this machine

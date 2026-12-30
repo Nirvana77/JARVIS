@@ -190,6 +190,14 @@ _MEANT = re.compile(
 #: None for a job asked on the local mic — or anywhere, when nothing tells.
 _ORIGIN: contextvars.ContextVar[str | None] = contextvars.ContextVar("job_origin", default=None)
 
+#: An origin that follows the owner (known issue #26): said in the room they
+#: last spoke in, else the one it was asked from.
+_OWNER = "owner:"
+
+
+def owner_origin(device: str | None) -> str:
+    return _OWNER + (device or "")
+
 
 @dataclass
 class _Decision:
@@ -316,12 +324,24 @@ _PROGRESS_FORMS = (
 )
 
 
-def _progress_asked(text: str, name: str) -> bool:
-    """Whether the owner asks how the Claude Code session is getting on."""
+def _helper_body(text: str, name: str) -> tuple[str, str]:
+    """``(who, body)`` for the Edith catchers: the pattern of her names, and
+    the sentence without "Jarvis," in front, its end, the "the" Whisper puts
+    before her name, or the stop after a verb and her name ("Tell Edith, yes."
+    and "Tell Edith. To send the code." on 2026-12-30, both not understood)."""
     names = {n for n in (name.strip(), "Claude Code", "Claude") if n}
     who = "(?:" + "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in sorted(names, key=len, reverse=True)) + ")"
     body = text.strip().rstrip(".!?").strip()
     body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
+    body = re.sub(r"\bthe\s+(" + who + r")\b", r"\1", body, flags=re.IGNORECASE)
+    body = re.sub(r"^((?:tell|ask|answer|let|(?:respond|reply)\s+to)\s+" + who + r"(?:'s\s+question)?)\s*[,.:;]\s*",
+                  r"\1 ", body, flags=re.IGNORECASE)
+    return who, body
+
+
+def _progress_asked(text: str, name: str) -> bool:
+    """Whether the owner asks how the Claude Code session is getting on."""
+    who, body = _helper_body(text, name)
     return any(re.fullmatch(form.format(who=who) + r"(?:\s+(?:now|right\s+now|at\s+the\s+moment|so\s+far|today|then|yet))?", body, re.IGNORECASE)
                for form in _PROGRESS_FORMS)
 
@@ -350,10 +370,7 @@ def _task_asked(text: str, name: str) -> str | None:
     "Ask Edith to learn how to turn off my PC" -> "turn off my PC"."""
     if _cancel_asked(text, name) or _progress_asked(text, name):
         return None
-    names = {n for n in (name.strip(), "Claude Code", "Claude") if n}
-    who = "(?:" + "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in sorted(names, key=len, reverse=True)) + ")"
-    body = text.strip().rstrip(".!?").strip()
-    body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
+    who, body = _helper_body(text, name)
     body = re.sub(r"^(?:please\s+)|(?:,?\s+please)$", "", body, flags=re.IGNORECASE)
     for form in _TASK_FORMS:
         m = re.fullmatch(form.format(who=who), body, re.IGNORECASE)
@@ -374,7 +391,12 @@ _QUESTION_FORMS = (
     r"ask\s+{who}\s+(?P<body>about\s+.+)",
     r"(?:hey\s+)?{who}\s*[,:]\s*(?P<body>" + _Q_WORD + r".+)",
 )
+#: a one-word answer to a question of hers ("Tell Edith, yes.", 2026-12-30)
+_SHORT_ANSWER = re.compile(r"(?:yes|no|yeah|yep|nope|sure|okay|ok|fine|done|ready|later)", re.IGNORECASE)
 _MESSAGE_FORMS = (
+    r"(?:respond|reply)\s+to\s+{who}(?:'s\s+question)?\s+(?:with|saying|that)\s+(?P<body>.+)",
+    r"(?:respond|reply)\s+to\s+{who}(?:'s\s+question)?\s+(?P<body>.+)",
+    r"answer\s+{who}(?:'s\s+question)?\s+(?:with\s+)?(?P<body>.+)",
     r"tell\s+{who}\s+(?:that\s+)?(?P<body>(?!to\b).+)",
     r"let\s+{who}\s+know\s+(?:that\s+)?(?P<body>.+)",
     r"(?:say|send)\s+(?:this\s+)?to\s+{who}\s*[,:]?\s*(?P<body>.+)",
@@ -389,10 +411,7 @@ def _helper_asked(text: str, name: str) -> tuple[str, str] | None:
     progress and cancel forms, which are caught before this."""
     if _cancel_asked(text, name) or _progress_asked(text, name):
         return None
-    names = {n for n in (name.strip(), "Claude Code", "Claude") if n}
-    who = "(?:" + "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in sorted(names, key=len, reverse=True)) + ")"
-    body = text.strip().rstrip(".!?").strip()
-    body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
+    who, body = _helper_body(text, name)
     body = re.sub(r"^(?:please\s+)|(?:,?\s+please)$", "", body, flags=re.IGNORECASE)
     for form in _QUESTION_FORMS:
         m = re.fullmatch(form.format(who=who), body, re.IGNORECASE)
@@ -403,8 +422,40 @@ def _helper_asked(text: str, name: str) -> tuple[str, str] | None:
         return "task", task
     for form in _MESSAGE_FORMS:
         m = re.fullmatch(form.format(who=who), body, re.IGNORECASE)
-        if m and len(m.group("body").split()) >= 2:
+        if m and (len(m.group("body").split()) >= 2 or _SHORT_ANSWER.fullmatch(m.group("body").strip())):
             return "message", m.group("body").strip().rstrip(",").strip()
+    return None
+
+
+#: "Switch to the laptop." / "Switch to this room." / "I'm in the living
+#: room." (2026-12-30: went to the classifier, and nothing ever chose the
+#: laptop). The room as said; ``RemoteServer.choose_room`` finds the device.
+_ROOM_WORDS = (r"(?P<room>here|this\s+room|(?:the\s+)?(?:laptop|computer|living\s*room|lounge|bedroom"
+               r"|voice\s*pe|voice\s+p\.?\s*e\.?))")
+_ROOM_FORMS = (
+    r"(?:please\s+)?(?:switch|move|change|go)(?:\s+(?:the\s+)?(?:mic|microphone|room|over|yourself|it))*"
+    r"\s+(?:over\s+)?to\s+" + _ROOM_WORDS,
+    r"(?:please\s+)?(?:use|listen\s+(?:to\s+me\s+)?(?:on|in|from)|answer\s+(?:me\s+)?(?:on|in|from))\s+" + _ROOM_WORDS,
+    r"(?:please\s+)?(?:talk|speak|listen)\s+to\s+me\s+(?:in\s+|on\s+|from\s+)?" + _ROOM_WORDS,
+    r"i(?:'m|\s+am)\s+(?:now\s+)?(?:in|at|by|on)\s+" + _ROOM_WORDS,
+)
+
+
+def _room_asked(text: str) -> str | None:
+    """The room the owner chose, as said: "here", "laptop", "living room",
+    "bedroom", "voice pe"; None for anything else."""
+    body = text.strip().rstrip(".!?").strip()
+    body = re.sub(r"^(?:hey\s+)?jarvis[,.]?\s+", "", body, flags=re.IGNORECASE)
+    for form in _ROOM_FORMS:
+        m = re.fullmatch(form + r"(?:\s+(?:now|instead|please))?", body, re.IGNORECASE)
+        if m:
+            room = re.sub(r"^the\s+", "", m.group("room").lower())
+            room = re.sub(r"\s+", " ", room)
+            if room == "this room":
+                return "here"
+            if room.startswith("voice"):
+                return "voice pe"
+            return "living room" if room in ("livingroom", "lounge") else room
     return None
 
 
@@ -562,6 +613,8 @@ class Orchestrator:
         #: M12: the Claude bridge client (None: declines stay declines), what
         #: was passed on of each job, and the task following each
         self.handover = handover
+        #: the server's rooms (``owner_room``, ``choose_room``), under serve
+        self.rooms = None
         #: the bridge for "what is Edith doing?" only, on a brain that does
         #: not hand over (``[claude_code]`` off, url and token set)
         self.helper = helper
@@ -1052,6 +1105,19 @@ class Orchestrator:
         if text:
             self._announced = (self._next_said(), text)
 
+    async def _choose_room(self, room: str) -> None:
+        """"Switch to the laptop": the room JARVIS answers in from now on, and
+        where Edith's questions go (``RemoteServer.choose_room``)."""
+        rooms = getattr(self, "rooms", None)
+        if rooms is None:
+            await self._speak("There is only the one room here, sir.")
+            return
+        chosen = rooms.choose_room(room, self._listening_device())
+        if chosen is None:
+            await self._speak(f"I have no {room} connected just now, sir.")
+            return
+        await self._speak(f"Very good, sir. I'll answer you on the {chosen} from now on.")
+
     async def _repeat(self) -> None:
         """Say again the last thing said here: this device's last answer or
         the last announcement, whichever came later. Not run again: said."""
@@ -1075,7 +1141,7 @@ class Orchestrator:
             return None
         name = self._helper_name()
         if (_progress_asked(text, name) or _cancel_asked(text, name) or _repeat_asked(text)
-                or _helper_asked(text, name) is not None):
+                or _room_asked(text) is not None or _helper_asked(text, name) is not None):
             # answered from the bridge, each time: asking again is asking again
             # (2026-12-18: the third "what is Edith doing?" went to the reasoner)
             return None
@@ -1168,6 +1234,9 @@ class Orchestrator:
     async def handle(self, label: str, text: str, confidence: float = 1.0) -> None:
         if not self.standby and _repeat_asked(text):
             await self._repeat()
+            return
+        if not self.standby and (room := _room_asked(text)) is not None:
+            await self._choose_room(room)
             return
         if not self.standby and _cancel_asked(text, self._helper_name()):
             await self._cancel_helper()
@@ -2832,10 +2901,21 @@ class Orchestrator:
         it is, for memory, and falls back to ``local``.)"""
         return getattr(self.tts, "connected_device_id", None)
 
+    def _where(self, origin: str | None) -> str | None:
+        """The device a line for ``origin`` is for. One that follows the owner
+        (Edith's) goes to the room they last spoke in, if that is known."""
+        if origin is None or not origin.startswith(_OWNER):
+            return origin
+        rooms = getattr(self, "rooms", None)
+        room = rooms.owner_room() if rooms is not None else None
+        return room or origin[len(_OWNER):] or None
+
     def _here(self, origin: str | None) -> bool:
         """Can a line for ``origin`` be said now? Only to the device that
-        asked; anything without an origin, to whoever is listening."""
-        return origin is None or origin == self._listening_device()
+        asked (or, for Edith, the owner's room); anything without an origin,
+        to whoever is listening."""
+        where = self._where(origin)
+        return where is None or where == self._listening_device()
 
     def _queue_announcement(self, text: str) -> None:
         origin = _ORIGIN.get()
@@ -3160,8 +3240,9 @@ class Orchestrator:
 
     async def _follow(self, job_id: str, after: int, origin: str | None) -> None:
         """Pass on what the session says, ask what it asks, until it is done.
-        One long poll at a time, each an ``asyncio.to_thread``."""
-        _ORIGIN.set(origin)
+        One long poll at a time, each an ``asyncio.to_thread``. Its lines
+        follow the owner from room to room (known issue #26)."""
+        _ORIGIN.set(owner_origin(origin))
         backoff = 5.0
         try:
             while True:
@@ -3247,7 +3328,7 @@ class Orchestrator:
             await self._speak(entry[0])
             # what "repeat that" says next in that room (2026-12-24: Edith's
             # word was said here, and the hand-over line before it repeated)
-            self._last_said[entry[1] or self._device()] = (self._next_said(), entry[0])
+            self._last_said[self._where(entry[1]) or self._device()] = (self._next_said(), entry[0])
 
     async def _safe_point(self, unprompted: bool = False) -> None:
         """No turn in flight and the user is present (between turns, or just
@@ -3304,7 +3385,7 @@ class Orchestrator:
         """A background question for the connected edge, not yet offered."""
         device = self._listening_device()
         return device is not None and any(
-            d.origin == device and not d.offered and not d.future.done()
+            self._where(d.origin) == device and not d.offered and not d.future.done()
             for d in self._decisions
         )
 

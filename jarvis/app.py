@@ -465,6 +465,7 @@ def run_server_mode(config: Config) -> int:
     )
     orchestrator = build_server_orchestrator(config, link, edges=server.edges, attention=attention)
     built.append(orchestrator)
+    orchestrator.rooms = server   # Edith's questions follow the owner; "switch to the laptop"
     if attention is not None:
         orchestrator.session_listeners.append(attention.session_ended)
         # M10 part D: what JARVIS says in the Voice PE's room after its
