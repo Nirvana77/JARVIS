@@ -205,6 +205,20 @@ class Registry:
     def manifests(self) -> list[SkillManifest]:
         return [m.MANIFEST for m in self._skills.values()]
 
+    def question(self, name: str, params: dict) -> str | None:
+        """What a skill wants asked before it runs with ``params``, or None. A
+        skill module may define ``question(params) -> str | None`` and
+        ``answered(params, answer) -> dict | None`` (``lights``: "How bright, sir?")."""
+        mod = self._skills.get(name)
+        ask = getattr(mod, "question", None)
+        if not callable(ask) or not callable(getattr(mod, "answered", None)):
+            return None
+        return ask(params)
+
+    def answered(self, name: str, params: dict, answer: str) -> dict | None:
+        """``params`` completed by the answer to ``question``; None if it wasn't one."""
+        return self._skills[name].answered(params, answer)
+
     def __contains__(self, name: str) -> bool:
         return name in self._skills
 
