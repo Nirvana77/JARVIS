@@ -18,7 +18,7 @@ from jarvis.core.context import Context
 from jarvis.nlu import slots
 from jarvis.skills.builtin import tv
 
-REMOTE = "remote.googletv5527"
+REMOTE = "remote.smart_tv_pro"
 
 
 class Resp:
@@ -75,7 +75,7 @@ def house(state="on"):
         ent("switch.desktop_pc", "on", "Desktop PC"),
         ent("light.hallen", "on", "Hallen"),
         *MASS,
-        ent(REMOTE, state, "GoogleTV5527"),
+        ent(REMOTE, state, "Smart TV Pro"),
     ]
 
 

@@ -288,7 +288,7 @@ pc = ""                      # e.g. "switch.desktop_pc"; "" = the switch named P
 # "Turn on the TV" / "turn off the TV": the `tv` skill switches this entity.
 # For an Android/Google TV it is the remote that Home Assistant's "Android TV
 # Remote" integration makes (paired once, with the code the TV shows).
-tv = ""                      # e.g. "remote.googletv5527"; "" = the remote named TV, else a TV that switches
+tv = ""                      # e.g. "remote.smart_tv_pro"; "" = the remote named TV, else a TV that switches
 announce_volume = 60
 poll_s = 10
 
