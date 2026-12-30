@@ -418,6 +418,9 @@ the rewrite should be told a one-word answer needs no address.
 
 ## 26. A question of Edith's waits in the room it was asked from, even when the owner has left it
 
+**Status:** fixed the same day (2ce9ac4): her lines and questions are said in
+the room the owner last spoke in.
+
 Found 2026-12-30 (the `tv` job). "Tell Edith to learn how to turn on and off
 the TV" was said to the Voice PE in the bedroom; 14 s later the owner was
 talking to JARVIS in the living room. Edith's first question reached the brain
