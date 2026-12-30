@@ -551,6 +551,16 @@ Home Assistant lists as a light) is never part of "all the lights"; and a
 question ("which lights are on?", "is the bedroom light on?") is answered
 from the states without switching anything.
 
+Brightness is the same builtin: "set the lights to 50 percent" (also "half",
+"full") sets every light asked for and switches on those that are off (the
+owner's choice, 2026-12-30); zero is off. "Brighter" / "dim the lights" / "down
+by 20 percent" moves each light that is on from where it is, by 25 points (10
+for "a bit"), never below 1 percent. "Adjust the brightness of all the lights"
+has no level, so JARVIS asks "How bright, sir?". Any builtin can ask like that:
+a module may define `question(params) -> str | None` and
+`answered(params, answer) -> dict | None`, which `_fill_missing` calls before
+the skill runs.
+
 ### The music (`music`)
 
 "Turn off the music" / "resume the music" is a builtin like `lights`: it

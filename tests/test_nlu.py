@@ -154,6 +154,21 @@ def test_lights_take_the_home_assistant_requests(trained_with_builtins):
         assert clf.predict(text)[0] == other
 
 
+def test_lights_take_the_brightness_requests(trained_with_builtins):
+    """2026-12-30: "adjust the brightness of all the lights", and the ways it is said."""
+    clf = trained_with_builtins
+    for text in ("adjust the brightness of all the lights", "set all the lights to 50 percent",
+                 "Set the brightness to 40%.", "dim the lights", "make the lights brighter",
+                 "turn the lights down to 20 percent", "Dim the bedroom light to ten percent.",
+                 "lower the brightness of the lights", "how bright are the lights"):
+        label, conf = clf.predict(text)
+        assert label == "lights", f"{text!r} -> {label} ({conf:.2f})"
+    # neighbours in words, not in meaning
+    for text, other in {"turn off the music": "music", "turn off my pc": "pc",
+                        "what is photosynthesis": "search"}.items():
+        assert clf.predict(text)[0] == other, text
+
+
 def test_music_takes_the_music_requests_and_not_the_lights(trained_with_builtins):
     """2026-12-20, on the Voice PE: "Turn off the music." was unknown. It is
     `music`, and never `lights`, whose "off" would switch the house dark."""

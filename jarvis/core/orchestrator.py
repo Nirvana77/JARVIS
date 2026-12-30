@@ -2498,6 +2498,8 @@ class Orchestrator:
             manifest = self.registry.manifest(label)
         except Exception:  # noqa: BLE001 — not a registered skill / a fake
             return params
+        if manifest.origin == "builtin":
+            return await self._ask_for_builtin(label, params)
         if manifest.origin != "edge":
             return params
         from jarvis.skills.edge import missing
@@ -2513,6 +2515,28 @@ class Orchestrator:
                 return None
             params.update(found)
         return params
+
+    async def _ask_for_builtin(self, label: str, params: dict) -> dict | None:
+        """A builtin said without something it needs ("adjust the brightness"):
+        its own ``question`` is asked, once, and its ``answered`` reads the
+        answer. ``None`` when the answer didn't have it either — said so. A
+        hook that raises is no reason to lose the turn: the skill runs as is."""
+        try:
+            prompt = self.registry.question(label, params)
+        except Exception as exc:  # noqa: BLE001 — a fake registry, or a broken rewrite
+            log.debug("%s has no question to ask (%s)", label, exc)
+            return params
+        if not prompt:
+            return params
+        answer = await self._ask(prompt)
+        try:
+            filled = self.registry.answered(label, params, answer or "")
+        except Exception as exc:  # noqa: BLE001 — a broken rewrite
+            log.warning("%s could not read the answer: %s", label, exc)
+            filled = None
+        if filled is None:
+            await self._speak(await self._phrase("I didn't catch that, sir."))
+        return filled
 
     async def refresh_skills(self) -> None:
         """An edge declared new tools (``RemoteServer.on_tools_changed``):
