@@ -9,6 +9,8 @@ a fake bridge.
 from __future__ import annotations
 
 import asyncio
+
+import pytest
 import threading
 import time
 
@@ -167,7 +169,10 @@ def test_its_question_is_asked_and_the_answer_goes_back(rig):
     assert "<claude_asks> Which calendar do you use?" in rig.voice.spoken
 
 
-def test_no_answer_is_asked_again_then_sent_empty(rig):
+def test_no_answer_is_not_asked_again_nor_sent_empty(rig):
+    """2026-12-30: on the Voice PE every empty answer (the TV) asked her
+    question again, after every turn, and the third was sent to her empty,
+    so she asked again: a loop. Now it is said once and waits."""
     bridge = FakeBridge()
     o = declining(rig, bridge)
 
@@ -176,13 +181,50 @@ def test_no_answer_is_asked_again_then_sent_empty(rig):
         await until(lambda: bridge.started)
         bridge.push("j1", "question", "Which one?", qid="q1")
         await until(lambda: o.pending_questions())
-        for _ in range(3):
+        for _ in range(4):
             rig.voice.feed("")
             await o._safe_point()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert bridge.answers == []
+        assert rig.voice.spoken.count("<claude_asks> Which one?") == 1
+        assert o.pending_questions() == ["<claude_asks> Which one?"]
+        assert not o._offer_due()
+        await o.stop_handovers()
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("said, answer", [
+    ("Tell Edith, yes.", "yes"),
+    ("Can't Edith, yes.", "yes"),
+    ("Yes.", "Yes"),
+    ("Jarvis, tell the Edith that it can wait.", "it can wait"),
+])
+def test_a_later_answer_goes_to_her(rig, said, answer):
+    bridge = FakeBridge()
+    o = declining(rig, bridge)
+    o.handover.name = "Edith"
+
+    async def go():
+        await ask_for_calendar(o)
+        await until(lambda: bridge.started)
+        bridge.push("j1", "question", "May I turn the TV off?", qid="q1")
+        await until(lambda: o.pending_questions())
+        rig.voice.feed("")
+        await o._safe_point()
+        await o.handle("unknown", said, 0.2)
         await until(lambda: bridge.answers)
         await o.stop_handovers()
     asyncio.run(go())
-    assert bridge.answers == [("j1", "q1", "")]
+    assert bridge.answers[0][:2] == ("j1", "q1")
+    assert bridge.answers[0][2].lower().rstrip(".") == answer.lower()
+    assert not o.pending_questions()
+
+
+def test_an_ordinary_request_is_not_her_answer(rig):
+    from jarvis.core.orchestrator import _answer_for_her
+    for text in ("Turn on the bedroom light at 100%.", "What time is it?", "Play my gaming playlist."):
+        assert _answer_for_her(text, "Edith") is None, text
 
 
 def test_progress_and_the_result_are_notices(rig):

@@ -329,7 +329,13 @@
 				"go back to how it was before",
 				"revert what you just changed",
 				"I liked it better before",
-				"change it back"
+				"change it back",
+				"undo your last skill",
+				"undo what you just learned",
+				"unlearn that",
+				"forget what you just learned",
+				"that was not what I meant, unlearn it",
+				"undo the last thing you learned"
 			],
 			"responses": [],
 			"action": "undo_change"

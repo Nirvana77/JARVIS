@@ -421,3 +421,40 @@ def test_what_have_you_learned_today():
     turn(o, "what have you learned today")
     line = o._persona.spoken[-1]
     assert "chuck a coin" in line
+
+
+# -- "undo that" takes back a phrasing just learned (2026-12-30) -----------------------
+
+def test_undo_that_unlearns_the_phrasing_just_learned():
+    calls = []
+    o = make()
+    o._train_and_load = trainer({}, calls)
+
+    async def go():
+        o._learn_phrasing("toss the vent room coin", "flip_a_coin", "plan")
+        await o._undo_change()
+        if o._phrasing_task is not None:
+            await o._phrasing_task
+    asyncio.run(go())
+    assert all(e[0] != "toss the vent room coin" for e in learned(o))
+    assert o.persona.spoken[-1] == "<unlearned>"
+    # never learned again
+    assert o._learn_phrasing("toss the vent room coin", "flip_a_coin", "plan") is None
+    assert calls, "no retrain without it"
+    assert o._pending_announcement is None  # nothing new to announce
+
+
+def test_undo_that_long_after_learning_is_the_old_undo():
+    o = make()
+    now = [1000.0]
+    o._clock = lambda: now[0]
+    o._learn_phrasing("toss one", "flip_a_coin", "plan")
+    now[0] += 3600
+    asyncio.run(o._undo_change())
+    assert any(e[0] == "toss one" for e in learned(o))
+    assert o.persona.spoken[-1] == "<nothing_to_undo>"
+
+
+def test_the_learned_line_names_the_skill_not_its_first_example():
+    o = make()
+    assert o._meaning("flip_a_coin") == "the flip a coin"

@@ -30,6 +30,7 @@ error         = ["Something went wrong, sir.", "I have run into a problem, sir."
 # M7: learning from every turn. {text}/{meaning}/{n}/{name}/{what} are filled in.
 learned_phrasing   = ["I've learned that '{text}' means {meaning}, sir."]
 learned_phrasings  = ["I've learned {n} new ways of putting things, sir."]
+unlearned          = ["Very well, sir. I've forgotten that '{text}' means {meaning}."]
 nothing_to_correct = ["There is nothing for me to correct, sir."]
 what_did_you_mean  = ["What did you mean, sir?"]
 nothing_learned    = ["Nothing new today, sir."]

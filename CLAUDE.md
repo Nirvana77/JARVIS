@@ -486,6 +486,10 @@ Rules worth knowing before changing things:
   the previous version back), "undo that" reverts it, and it is pushed to the
   `jarvis/self` branch, never to `develop`. The failure is still written to
   `data/learning/builtin-failures.jsonl`.
+  "Undo that" / "undo your last skill" within half an hour of a learned
+  phrasing (newer than any rewrite) unlearns it, never to be learned again,
+  and retrains without it (`_unlearn`, 2026-12-30: a misheard "vent room
+  light" was learned and could not be taken back by voice).
 - **What the factory cannot build, Claude Code builds** (M12,
   `PRD/milestone-12-claude-code-learns.md`). A `CANNOT` goes to the Claude
   bridge (`services/claude-bridge/serve.py`, a systemd --user unit on the
@@ -521,6 +525,11 @@ job running, a task or message starts one that knows her last job that day
   they are said in the room last spoken in (`RemoteServer.owner_room`), not
   the room the job came from. "Tell Edith, yes.", "Respond to Edith with …"
   are answers to her, punctuation and all.
+  Her question is said once (`_Decision.asked_at`), then not again for
+  `_REASK_S` (10 min), and never sent to her empty: an answer that comes
+  later — "Tell Edith, yes.", a misheard "Can't Edith, yes.", a bare "Yes."
+  — goes to her (`_answered_her`). Before (2026-12-30) every empty answer on
+  the Voice PE (the TV) asked it again, after every turn, for ever.
 - **Choosing the room** (2026-12-30): "switch to the laptop / this room / the
   Voice PE", "I'm in the living room" (`orchestrator._room_asked`,
   `RemoteServer.choose_room`). The room last spoken in keeps a "Hey Jarvis"
