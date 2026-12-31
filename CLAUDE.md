@@ -486,6 +486,10 @@ Rules worth knowing before changing things:
   the previous version back), "undo that" reverts it, and it is pushed to the
   `jarvis/self` branch, never to `develop`. The failure is still written to
   `data/learning/builtin-failures.jsonl`.
+  "Undo that" / "undo your last skill" within half an hour of a learned
+  phrasing (newer than any rewrite) unlearns it, never to be learned again,
+  and retrains without it (`_unlearn`, 2026-12-30: a misheard "vent room
+  light" was learned and could not be taken back by voice).
 - **What the factory cannot build, Claude Code builds** (M12,
   `PRD/milestone-12-claude-code-learns.md`). A `CANNOT` goes to the Claude
   bridge (`services/claude-bridge/serve.py`, a systemd --user unit on the

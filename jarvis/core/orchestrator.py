@@ -223,6 +223,8 @@ class _Decision:
 
 #: how long an unanswered question of Edith's waits before it is said again
 _REASK_S = 600.0
+#: how long after a phrasing is learned "undo that" takes it back
+_UNDO_LEARNED_S = 1800.0
 #: what Whisper makes of a room with only the TV in it: no answer
 _MISHEARD_NOTHING = re.compile(r"\s*(?:thank\s+you|thanks|you|bye|\W*)[.!]?\s*", re.IGNORECASE)
 
@@ -703,6 +705,11 @@ class Orchestrator:
         #: "override", "left" (probation uses to go)}. In RAM: a restart ends
         #: probation and forgets what "undo that" would undo
         self._self_changes: list[dict] = []
+        #: (when, id) of the last phrasing this brain learned: what "undo
+        #: that" takes back when it is newer than a rewrite (2026-12-30: a
+        #: misheard "vent room light" learned, and "undo your last skill"
+        #: had nothing to undo)
+        self._last_learned: tuple[float, str] | None = None
         #: M8: commits JARVIS's kept rewrites to its own branch (no token: off)
         self.publisher = publisher if publisher is not None else SelfPublisher("")
         self._publishing: set[asyncio.Task] = set()
@@ -1676,7 +1683,15 @@ class Orchestrator:
         """"Undo that": the most recent rewrite JARVIS made of its own skills.
         Not a guarded action — it only ever puts back a version that ran
         before — but when the classifier is unsure it asks first ("Undo
-        that." scored 0.59 in the dry run, just under the guard)."""
+        that." scored 0.59 in the dry run, just under the guard). A phrasing
+        learned in the last half hour, after any rewrite, is unlearned
+        instead."""
+        learned = self._last_learned
+        newest_change = self._self_changes[-1].get("at", 0.0) if self._self_changes else None
+        if learned is not None and self._clock() - learned[0] < _UNDO_LEARNED_S \
+                and (newest_change is None or learned[0] >= newest_change):
+            await self._unlearn(learned[1])
+            return
         if not self._self_changes:
             await self._speak(self.persona.line(
                 "nothing_to_undo", "There is nothing of mine to undo, sir."))
@@ -1695,6 +1710,29 @@ class Orchestrator:
             await self._speak(f"Undone, sir: '{name}' is back as it was.")
         else:
             await self._speak(self.persona.line("error"))
+
+    async def _unlearn(self, phrasing_id: str) -> None:
+        """Take back the phrasing just learned, never learn it again, and
+        retrain without it in the background."""
+        self._last_learned = None
+        try:
+            gone = self.learning.phrasings.remove(phrasing_id, reason="the owner said undo")
+        except OSError as exc:
+            log.error("could not unlearn %s: %s", phrasing_id, exc)
+            gone = None
+        if gone is None:
+            await self._speak(self.persona.line("nothing_to_undo", "There is nothing of mine to undo, sir."))
+            return
+        self._own_phrasings.discard(phrasing_id)
+        log.info("unlearned: %r -> %s (the owner said undo)", gone.text, gone.label)
+        try:
+            self.learning.state.add_event("unlearned", f"'{gone.text}' no longer means {self._meaning(gone.label)}")
+        except OSError:
+            pass
+        line = self.persona.line("unlearned", "Very well, sir. I've forgotten that '{text}' means {meaning}.")
+        await self._speak(line.replace("{text}", gone.text).replace("{meaning}", self._meaning(gone.label)))
+        if self._phrasing_task is None and not self._jobs:
+            self._phrasing_task = asyncio.ensure_future(self._retrain_phrasings())
 
     # -- M7 part E: learning what nothing fits -------------------------------------------
 
@@ -1979,6 +2017,7 @@ class Orchestrator:
         if phrasing is None:
             return None
         self._own_phrasings.add(phrasing.id)
+        self._last_learned = (self._clock(), phrasing.id)
         self._note(learned=phrasing.id)
         if self._last_skill is not None and self._last_skill["id"] == turn:
             self._last_skill["learned"] = phrasing.id
@@ -2081,7 +2120,7 @@ class Orchestrator:
                 return
             self.learning.phrasings.mark_trained([p.id for p in batch])
             self._staged = (classifier, registry)
-            if self.learning.settings.announce == "idle":
+            if batch and self.learning.settings.announce == "idle":
                 self._queue_announcement(self._learned_line(batch))
         except asyncio.CancelledError:
             raise
@@ -2104,12 +2143,10 @@ class Orchestrator:
         return line.replace("{n}", str(len(batch)))
 
     def _meaning(self, label: str) -> str:
-        try:
-            examples = self._latest_registry().manifest(label).examples
-        except Exception:  # noqa: BLE001
-            examples = []
-        meaning = (examples[0] if examples else label.replace("_", " ")).rstrip(" .?!")
-        return meaning[:1].lower() + meaning[1:]
+        """What a skill is, said: "the lights". Not its first example, which
+        for "Turn on the vent room light" said "turn off all my home
+        assistant lights" (2026-12-30)."""
+        return "the " + label.replace("_", " ")
 
     def _regression_gate(self, old, new) -> bool:
         """Blocking: does ``new`` get at least as many of the probes right as
